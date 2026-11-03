@@ -149,5 +149,18 @@ public static class BuildCrouchBundle
 
         importer.clipAnimations = clipAnimations;
         importer.SaveAndReimport();
+
+        // The Playables crouch layer drives the clips directly (not through an Animator state),
+        // so the clip's own wrap mode must loop. loopTime alone leaves m_WrapMode at Default.
+        foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(FbxPath).OfType<AnimationClip>())
+        {
+            if (clip.name == "CoopCrouchIdle" || clip.name == "CoopCrouchWalk")
+            {
+                clip.wrapMode = WrapMode.Loop;
+                EditorUtility.SetDirty(clip);
+            }
+        }
+
+        AssetDatabase.SaveAssets();
     }
 }

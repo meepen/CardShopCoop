@@ -46,12 +46,10 @@ namespace CardShopCoop.Modules.Presence
             public Animator Anim;
             public bool HasMoveSpeed;
             public bool HasHoldingBox;
-            // Crouch is a visual stance applied by a per-clone override of the game's shared
+            // Crouch is a lower-body Playables layer blended over the game's shared
             // Human_AnimCtrl. The asset itself is never modified.
             public bool Crouching;
-            public bool CrouchingApplied;
-            public RuntimeAnimatorController OriginalController;
-            public AnimatorOverrideController CrouchController;
+            public PresenceCrouchAnimations.CrouchVisual Crouch;
             public TMPro.TMP_Text NameTag;
             public TMPro.TMP_Text EmoteTag;
             public Transform CarryAnchor;  // chest-bone attach point for a real carried box
@@ -1460,10 +1458,8 @@ namespace CardShopCoop.Modules.Presence
             av.HasMoveSpeed = false;
             av.HasHoldingBox = false;
             av.HoldingBoxPoseSet = false;
-            PresenceCrouchAnimations.Release(av.CrouchController);
-            av.CrouchController = null;
-            av.OriginalController = null;
-            av.CrouchingApplied = false;
+            av.Crouch?.Dispose();
+            av.Crouch = null;
             av.EverPositioned = false;
         }
 
@@ -1483,9 +1479,9 @@ namespace CardShopCoop.Modules.Presence
         private static void DestroyBody(RemoteAvatar av)
         {
             // Every body destruction path goes through here (Remove, DespawnBody, Clear), so
-            // release the per-avatar override controller exactly once.
-            PresenceCrouchAnimations.Release(av.CrouchController);
-            av.CrouchController = null;
+            // dispose the per-avatar Playables graph exactly once.
+            av.Crouch?.Dispose();
+            av.Crouch = null;
 
             if (av.CarryAnchor != null)
             {
@@ -1658,7 +1654,7 @@ namespace CardShopCoop.Modules.Presence
             av.PackTimer = 4f;
             try
             {
-                av.Anim?.SetTrigger("GrabItem");
+                av.Crouch?.SetTrigger("GrabItem");
             }
             catch (System.Exception e) { CoopLog.Swallow(e); }
             // packIndex is ALREADY A LOCAL EItemType: both presence handlers receive it after
@@ -1732,10 +1728,8 @@ namespace CardShopCoop.Modules.Presence
                     av.HasMoveSpeed = false;
                     av.HasHoldingBox = false;
                     av.HoldingBoxPoseSet = false;
-                    PresenceCrouchAnimations.Release(av.CrouchController);
-                    av.CrouchController = null;
-                    av.OriginalController = null;
-                    av.CrouchingApplied = false;
+                    av.Crouch?.Dispose();
+                    av.Crouch = null;
                     // Clear these even when a reference was already gone. Unity's fake-null
                     // references can otherwise leave stale props/signatures after a reload.
                     av.PackProp = null;
@@ -1815,7 +1809,7 @@ namespace CardShopCoop.Modules.Presence
                         if (float.IsNaN(av.AppliedAnimSpeed)
                             || Mathf.Abs(av.AppliedAnimSpeed - av.AnimSpeed) > 0.01f)
                         {
-                            av.Anim.SetFloat(MoveSpeedHash, av.AnimSpeed);
+                            av.Crouch.SetFloat(MoveSpeedHash, av.AnimSpeed);
                             av.AppliedAnimSpeed = av.AnimSpeed;
                         }
                     }
@@ -1824,25 +1818,19 @@ namespace CardShopCoop.Modules.Presence
                         var holding = av.HoldState == 1;
                         if (!av.HoldingBoxPoseSet || av.HoldingBoxPose != holding)
                         {
-                            av.Anim.SetBool(IsHoldingBoxHash, holding);
+                            av.Crouch.SetBool(IsHoldingBoxHash, holding);
                             av.HoldingBoxPose = holding;
                             av.HoldingBoxPoseSet = true;
                         }
                     }
                 }
 
-                // Swap between the game's controller and this clone's crouch override. The
-                // override replaces only Base Layer Idle/Walk with real humanoid crouch clips;
-                // the existing MoveSpeed transitions then pick crouch-idle vs crouch-walk.
-                if (av.Anim != null && av.Crouching != av.CrouchingApplied)
+                // Blend the lower-body crouch layer in/out. The game's controller keeps running
+                // underneath, so this is a real cross-fade rather than a state-machine reset.
+                if (av.Crouch != null)
                 {
-                    PresenceCrouchAnimations.Apply(av.Anim, av.OriginalController,
-                        av.CrouchController, av.Crouching, av.AnimSpeed, av.HoldState == 1);
-                    av.CrouchingApplied = av.Crouching;
-                    // A controller swap rebinds the state machine; force the per-frame pose
-                    // values to be pushed again on the next tick.
-                    av.AppliedAnimSpeed = float.NaN;
-                    av.HoldingBoxPoseSet = false;
+                    av.Crouch.SetCrouching(av.Crouching);
+                    av.Crouch.Tick(dt, av.AnimSpeed);
                 }
 
                 // A carried box is the authoritative box itself, attached to the holder's avatar
@@ -2229,16 +2217,16 @@ namespace CardShopCoop.Modules.Presence
                 // so the upper-body hold/grab/expression layers keep working and no shared game
                 // asset is edited. If the bundle or clip mapping is unavailable, the avatar
                 // simply keeps its normal animation.
-                if (av.Anim != null)
+                if (av.Anim == null)
                 {
-                    av.OriginalController = av.Anim.runtimeAnimatorController;
-                    av.CrouchController = PresenceCrouchAnimations.CreateOverride(
-                        av.Anim, av.Name);
-                    av.CrouchingApplied = false;
-                    PresenceCrouchAnimations.Apply(av.Anim, av.OriginalController,
-                        av.CrouchController, av.Crouching, av.AnimSpeed, av.HoldState == 1);
-                    av.CrouchingApplied = av.Crouching;
+                    throw new System.InvalidOperationException(
+                        "crouch animation: avatar clone has no Animator.");
                 }
+
+                var controllerName = av.Anim.runtimeAnimatorController != null
+                    ? av.Anim.runtimeAnimatorController.name : "<none>";
+                av.Crouch = PresenceCrouchAnimations.CreateGraph(av.Anim, av.Name);
+                av.Crouch.SetCrouching(av.Crouching);
 
                 var heightFactor = GetCharacterHeightFactor(cust?.m_CharacterCustom);
                 av.NameTag = MakeTag(clone.transform, av.Name, 2.25f * heightFactor, Color.white);
@@ -2258,8 +2246,6 @@ namespace CardShopCoop.Modules.Presence
                     }
                 }
 
-                var controller = av.Anim != null && av.Anim.runtimeAnimatorController != null
-                    ? av.Anim.runtimeAnimatorController.name : "<none>";
                 // DestroyImmediate above can run a component's OnDestroy callback as a side effect,
                 // and on some builds that callback switches the body off. Re-assert the root here so
                 // the avatar is always spawned visible regardless of what the strip did.
@@ -2274,7 +2260,7 @@ namespace CardShopCoop.Modules.Presence
 
                 CoopPlugin.Log.LogInfo($"Spawned co-op avatar for '{av.Name}' key={av.ConnId} "
                     + $"({(female ? "female" : "male")} model) active={clone.activeInHierarchy} "
-                    + $"renderers={enabledRenderers}/{spawnRenderers.Length} animator={controller}");
+                    + $"renderers={enabledRenderers}/{spawnRenderers.Length} animator={controllerName}");
                 Util.MemoryProbe.Log("avatar-spawn:after key=" + av.ConnId
                     + " renderers=" + spawnRenderers.Length);
                 // A carried box announced before this body existed rides a standalone anchor; now

@@ -2,14 +2,21 @@
 
 The networked-player body is a clone of the game's customer prefab, whose Animator is the shared
 `Human_AnimCtrl`. That controller has no crouch state. The mod does **not** edit it or the customer
-prefab. Instead, `Modules/Presence/PresenceCrouchAnimations.cs` gives each `CoopAvatar_*` clone its
-own `AnimatorOverrideController` that replaces only the base layer's `Idle` and `Walk` clips. The
-controller's existing `MoveSpeed` transitions then select crouch-idle vs crouch-walk, and all the
-upper-body hold/grab/expression layers remain intact.
+prefab. Instead, `Modules/Presence/PresenceCrouchAnimations.cs` builds a Playables graph per
+`CoopAvatar_*`:
 
-There is no fallback: if the bundle, either clip, or the controller's `Unreal Take`/`HumanWalk`
-mapping is missing, the avatar spawn fails loudly with a clear log error instead of silently
-playing the normal animation.
+- layer 0 is the game's untouched controller and its normal `MoveSpeed`/hold/grab state machines;
+- layer 1 is a crouch overlay masked to `Body` + both legs, with a `CoopCrouchIdle`/`CoopCrouchWalk`
+  mixer;
+- the layer weight is eased in/out over 0.22 s, so standing↔crouching is a real cross-fade rather
+  than an instant controller swap.
+
+The upper-body hold/grab/expression layers are not in the crouch mask, so box holds and other
+upper-body poses keep working while crouched.
+
+There is no fallback: if the bundle, either clip, a clip's loop setting, or the avatar's controller
+is missing, the avatar spawn fails loudly with a clear log error instead of silently playing the
+normal animation.
 
 ## Source animation
 
