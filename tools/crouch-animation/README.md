@@ -6,12 +6,12 @@ prefab. Instead, `Modules/Presence/PresenceCrouchAnimations.cs` builds a Playabl
 `CoopAvatar_*`:
 
 - layer 0 is the game's untouched controller and its normal `MoveSpeed`/hold/grab state machines;
-- layer 1 drives the real hips and both legs at full crouch weight, with a
-  `CoopCrouchIdle`/`CoopCrouchWalk` mixer;
-- layer 2 bends only the spine/chest/neck, at 25% weight, so the torso lean is subdued for the
-  game's style;
-- both layer weights are eased in/out over 0.22 s, so standing↔crouching is a real cross-fade
-  rather than an instant controller swap.
+- layer 1 is a `Body`+legs crouch overlay with a `CoopCrouchIdle`/`CoopCrouchWalk` mixer;
+- the committed crouch clips are baked with only 5% of their original spine/chest/neck lean, so
+  the torso stays close to the game's standing silhouette while the hips/legs carry the stance;
+  arms, hands and head are not in the mask at all;
+- the layer weight is eased in/out over 0.22 s, so standing↔crouching is a real cross-fade rather
+  than an instant controller swap.
 
 The upper-body hold/grab/expression layers are not in the crouch mask, so box holds and other
 upper-body poses keep working while crouched.
