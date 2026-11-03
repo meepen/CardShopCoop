@@ -49,6 +49,8 @@ namespace CardShopCoop.Modules.Presence
             private float _weight;
             private bool _target;
 
+            public float Weight => _weight;
+
             public void SetCrouching(bool crouching)
             {
                 _target = crouching;

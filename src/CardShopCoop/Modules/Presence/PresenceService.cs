@@ -54,6 +54,8 @@ namespace CardShopCoop.Modules.Presence
         private Vector3 _lastStatePosition;
         private bool _hasLastStatePosition;
         private float _lastStateTime;
+        private bool _lastCrouchLogged;
+        private bool _hasCrouchLogged;
         private bool _shutdown;
         private int _modelGeneration;
 
@@ -132,6 +134,14 @@ namespace CardShopCoop.Modules.Presence
             _lastStatePosition = position;
             _lastStateTime = now;
             _hasLastStatePosition = true;
+            var crouching = _ipc != null && _ipc.IsCrouching();
+            if (!_hasCrouchLogged || crouching != _lastCrouchLogged)
+            {
+                _hasCrouchLogged = true;
+                _lastCrouchLogged = crouching;
+                CoopPlugin.Log.LogInfo("presence crouch local=" + crouching);
+            }
+
             state = new PresenceStateMessage
             {
                 Position = position,
@@ -141,7 +151,7 @@ namespace CardShopCoop.Modules.Presence
                 Speed = speed,
                 // Crouch is the game's own stance flag; we only read it so the local player's
                 // movement, camera and collision behavior stay entirely vanilla.
-                Crouching = _ipc != null && _ipc.IsCrouching(),
+                Crouching = crouching,
             };
             return IsFinite(state);
         }

@@ -1072,6 +1072,11 @@ namespace CardShopCoop.Modules.Presence
                 av = new RemoteAvatar { ConnId = connId };
                 _avatars[connId] = av;
             }
+            if (av.Crouching != crouching)
+            {
+                CoopPlugin.Log.LogInfo("presence crouch remote='" + av.Name
+                    + "' key=" + connId + " = " + crouching);
+            }
             av.Crouching = crouching;
             var now = Time.time;
             var span = now - av.LastStateTime;
@@ -1830,7 +1835,18 @@ namespace CardShopCoop.Modules.Presence
                 if (av.Crouch != null)
                 {
                     av.Crouch.SetCrouching(av.Crouching);
+                    var previousWeight = av.Crouch.Weight;
                     av.Crouch.Tick(dt, av.AnimSpeed);
+                    var weight = av.Crouch.Weight;
+                    if ((previousWeight < 0.5f && weight >= 0.5f)
+                        || (previousWeight >= 0.5f && weight < 0.5f)
+                        || (previousWeight < 0.999f && weight >= 0.999f)
+                        || (previousWeight > 0.001f && weight <= 0.001f))
+                    {
+                        CoopPlugin.Log.LogInfo("crouch layer '" + av.Name + "' key="
+                            + av.ConnId + " weight=" + weight.ToString("F2")
+                            + " target=" + av.Crouching);
+                    }
                 }
 
                 // A carried box is the authoritative box itself, attached to the holder's avatar
