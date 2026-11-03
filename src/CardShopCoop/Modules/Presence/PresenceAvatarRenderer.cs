@@ -46,6 +46,12 @@ namespace CardShopCoop.Modules.Presence
             public Animator Anim;
             public bool HasMoveSpeed;
             public bool HasHoldingBox;
+            // Crouch is a visual stance applied by a per-clone override of the game's shared
+            // Human_AnimCtrl. The asset itself is never modified.
+            public bool Crouching;
+            public bool CrouchingApplied;
+            public RuntimeAnimatorController OriginalController;
+            public AnimatorOverrideController CrouchController;
             public TMPro.TMP_Text NameTag;
             public TMPro.TMP_Text EmoteTag;
             public Transform CarryAnchor;  // chest-bone attach point for a real carried box
@@ -1060,13 +1066,15 @@ namespace CardShopCoop.Modules.Presence
         }
 
         public void UpdateState(int connId, Vector3 pos, float yaw,
-            Vector3 cameraPosition = default(Vector3), Quaternion cameraRotation = default(Quaternion))
+            Vector3 cameraPosition = default(Vector3), Quaternion cameraRotation = default(Quaternion),
+            bool crouching = false)
         {
             if (!_avatars.TryGetValue(connId, out var av))
             {
                 av = new RemoteAvatar { ConnId = connId };
                 _avatars[connId] = av;
             }
+            av.Crouching = crouching;
             var now = Time.time;
             var span = now - av.LastStateTime;
             if (av.HasState && span > 0.01f && span < 1f)
@@ -1452,6 +1460,10 @@ namespace CardShopCoop.Modules.Presence
             av.HasMoveSpeed = false;
             av.HasHoldingBox = false;
             av.HoldingBoxPoseSet = false;
+            PresenceCrouchAnimations.Release(av.CrouchController);
+            av.CrouchController = null;
+            av.OriginalController = null;
+            av.CrouchingApplied = false;
             av.EverPositioned = false;
         }
 
@@ -1470,6 +1482,11 @@ namespace CardShopCoop.Modules.Presence
 
         private static void DestroyBody(RemoteAvatar av)
         {
+            // Every body destruction path goes through here (Remove, DespawnBody, Clear), so
+            // release the per-avatar override controller exactly once.
+            PresenceCrouchAnimations.Release(av.CrouchController);
+            av.CrouchController = null;
+
             if (av.CarryAnchor != null)
             {
                 // A real carried box may be riding this anchor; detach any children first so
@@ -1715,6 +1732,10 @@ namespace CardShopCoop.Modules.Presence
                     av.HasMoveSpeed = false;
                     av.HasHoldingBox = false;
                     av.HoldingBoxPoseSet = false;
+                    PresenceCrouchAnimations.Release(av.CrouchController);
+                    av.CrouchController = null;
+                    av.OriginalController = null;
+                    av.CrouchingApplied = false;
                     // Clear these even when a reference was already gone. Unity's fake-null
                     // references can otherwise leave stale props/signatures after a reload.
                     av.PackProp = null;
@@ -1809,6 +1830,21 @@ namespace CardShopCoop.Modules.Presence
                         }
                     }
                 }
+
+                // Swap between the game's controller and this clone's crouch override. The
+                // override replaces only Base Layer Idle/Walk with real humanoid crouch clips;
+                // the existing MoveSpeed transitions then pick crouch-idle vs crouch-walk.
+                if (av.Anim != null && av.Crouching != av.CrouchingApplied)
+                {
+                    PresenceCrouchAnimations.Apply(av.Anim, av.OriginalController,
+                        av.CrouchController, av.Crouching, av.AnimSpeed, av.HoldState == 1);
+                    av.CrouchingApplied = av.Crouching;
+                    // A controller swap rebinds the state machine; force the per-frame pose
+                    // values to be pushed again on the next tick.
+                    av.AppliedAnimSpeed = float.NaN;
+                    av.HoldingBoxPoseSet = false;
+                }
+
                 // A carried box is the authoritative box itself, attached to the holder's avatar
                 // bone by the world module; no separate presence clone is drawn.
                 // loose cards fanned in hand (real card faces, modded expansions included)
@@ -2186,6 +2222,22 @@ namespace CardShopCoop.Modules.Presence
 
                         CoopPlugin.Log.LogInfo(sb.ToString());
                     }
+                }
+
+                // The crouch stance is a per-clone override of the game's shared
+                // Human_AnimCtrl. It maps only the base Idle/Walk states to real crouch clips,
+                // so the upper-body hold/grab/expression layers keep working and no shared game
+                // asset is edited. If the bundle or clip mapping is unavailable, the avatar
+                // simply keeps its normal animation.
+                if (av.Anim != null)
+                {
+                    av.OriginalController = av.Anim.runtimeAnimatorController;
+                    av.CrouchController = PresenceCrouchAnimations.CreateOverride(
+                        av.Anim, av.Name);
+                    av.CrouchingApplied = false;
+                    PresenceCrouchAnimations.Apply(av.Anim, av.OriginalController,
+                        av.CrouchController, av.Crouching, av.AnimSpeed, av.HoldState == 1);
+                    av.CrouchingApplied = av.Crouching;
                 }
 
                 var heightFactor = GetCharacterHeightFactor(cust?.m_CharacterCustom);

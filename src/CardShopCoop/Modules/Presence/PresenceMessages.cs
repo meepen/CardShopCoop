@@ -115,6 +115,10 @@ namespace CardShopCoop.Modules.Presence
         public Vector3 CameraPosition;
         public Quaternion CameraRotation;
         public float Speed;
+        /// <summary>Whether the local player is crouched. Crouch is a visual stance only; the
+        /// game itself lowers the camera and halves movement speed, so this rides the continuous
+        /// state stream and self-heals after a dropped transient sample.</summary>
+        public bool Crouching;
     }
 
     /// <summary>Host relay of a state sample. SenderId is the host's canonical player id, written
@@ -194,6 +198,8 @@ namespace CardShopCoop.Modules.Presence
             serializer.Serialize(writer, message.CameraRotation);
             writer.WritePropertyName("Speed");
             writer.WriteValue(message.Speed);
+            writer.WritePropertyName("Crouching");
+            writer.WriteValue(message.Crouching);
             writer.WriteEndObject();
         }
 
@@ -235,6 +241,9 @@ namespace CardShopCoop.Modules.Presence
                         break;
                     case "Speed":
                         message.Speed = serializer.Deserialize<float>(reader);
+                        break;
+                    case "Crouching":
+                        message.Crouching = serializer.Deserialize<bool>(reader);
                         break;
                     default:
                         reader.Skip();

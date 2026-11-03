@@ -76,6 +76,10 @@
       <HintPath>$(ManagedPath)\UnityEngine.AnimationModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="UnityEngine.AssetBundleModule">
+      <HintPath>$(ManagedPath)\UnityEngine.AssetBundleModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="UnityEngine.PhysicsModule">
       <HintPath>$(ManagedPath)\UnityEngine.PhysicsModule.dll</HintPath>
       <Private>false</Private>
@@ -105,6 +109,13 @@
 
   <ItemGroup>
     <Compile Include="$(IntermediateOutputPath)CardShopCoopVersion.g.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- CC0 crouch clips, embedded so the plugin stays a single-DLL download. -->
+    <EmbeddedResource Include="Assets\coopcrouch.bundle">
+      <LogicalName>CardShopCoop.Assets.coopcrouch.bundle</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <Target Name="GenerateCardShopCoopVersion" BeforeTargets="CoreCompile">

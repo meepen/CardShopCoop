@@ -505,6 +505,7 @@ namespace CardShopCoop.Modules.Presence
                     CameraPosition = state.CameraPosition,
                     CameraRotation = state.CameraRotation,
                     Speed = state.Speed,
+                    Crouching = state.Crouching,
                 };
         }
 

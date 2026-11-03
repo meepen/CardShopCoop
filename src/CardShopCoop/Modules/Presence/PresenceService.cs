@@ -139,6 +139,9 @@ namespace CardShopCoop.Modules.Presence
                 CameraPosition = cameraPosition,
                 CameraRotation = cameraRotation,
                 Speed = speed,
+                // Crouch is the game's own stance flag; we only read it so the local player's
+                // movement, camera and collision behavior stay entirely vanilla.
+                Crouching = _ipc != null && _ipc.IsCrouching(),
             };
             return IsFinite(state);
         }
@@ -304,7 +307,7 @@ namespace CardShopCoop.Modules.Presence
         internal void ApplyState(int avatarId, PresenceStateMessage state)
         {
             _renderer.UpdateState(avatarId, state.Position, state.Yaw,
-                state.CameraPosition, state.CameraRotation);
+                state.CameraPosition, state.CameraRotation, state.Crouching);
         }
 
         internal void ApplyHold(int avatarId, PresenceHoldMessage hold)
