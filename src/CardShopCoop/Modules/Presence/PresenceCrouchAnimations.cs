@@ -27,6 +27,7 @@ namespace CardShopCoop.Modules.Presence
         private const string WalkResourceName =
             "CardShopCoop.Assets.customer-crouch-walk.bundle";
         private const float BlendSeconds = 0.22f;
+        private const float WalkBlendSeconds = 0.18f;
         private const float WalkBlendStart = 0.1f;
         private const float WalkBlendEnd = 0.7f;
 
@@ -47,6 +48,7 @@ namespace CardShopCoop.Modules.Presence
             public AvatarMask Mask;
 
             private float _weight;
+            private float _walkWeight;
             private bool _target;
 
             public float Weight => _weight;
@@ -77,8 +79,11 @@ namespace CardShopCoop.Modules.Presence
                 _weight = Mathf.MoveTowards(_weight, target, deltaTime / BlendSeconds);
                 Mixer.SetInputWeight(1, Mathf.SmoothStep(0f, 1f, _weight));
 
-                var walk = Mathf.Clamp01((speed - WalkBlendStart)
+                var walkTarget = Mathf.Clamp01((speed - WalkBlendStart)
                     / (WalkBlendEnd - WalkBlendStart));
+                _walkWeight = Mathf.MoveTowards(_walkWeight, walkTarget,
+                    deltaTime / WalkBlendSeconds);
+                var walk = Mathf.SmoothStep(0f, 1f, _walkWeight);
                 CrouchMixer.SetInputWeight(0, 1f - walk);
                 CrouchMixer.SetInputWeight(1, walk);
             }
