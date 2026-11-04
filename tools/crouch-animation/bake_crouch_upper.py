@@ -4,8 +4,6 @@ from mathutils import Quaternion, Vector
 src = r"C:\Users\meep\AppData\Local\Temp\quaternius-universal\Animation Library[Standard]\Godot\AnimationLibrary_Godot_Standard.glb"
 out = r"C:\Users\meep\AppData\Local\Temp\QuaterniusCrouch.fbx"
 
-# Spine/chest/neck bones in the Quaternius rig. Arms/head are deliberately not touched:
-# the runtime crouch layer does not mask them.
 UPPER = ["DEF-spine.001", "DEF-spine.002", "DEF-spine.003", "DEF-neck"]
 WEIGHT = 0.05
 CROUCH_ACTIONS = ("Crouch_Idle_Loop", "Crouch_Fwd_Loop")
@@ -14,27 +12,30 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src)
 
 arm = next(o for o in bpy.context.scene.objects if o.type == "ARMATURE")
-scene = bpy.context.scene
 
-# Capture the neutral standing upper-body pose from the Idle clip's first frame.
-ad = arm.animation_data_create()
-for track in list(ad.nla_tracks):
-    ad.nla_tracks.remove(track)
+def curves(action, bone, suffix):
+    prefix = 'pose.bones["' + bone + '"].'
+    return {fc.array_index: fc for fc in action.fcurves
+            if fc.data_path == prefix + suffix}
 
+# Evaluate the standing upper-body pose directly from the Idle action's curves,
+# without assigning that action to the armature (assigning it changed the pose
+# Unity imported for the baked take).
 idle = bpy.data.actions["Idle_Loop"]
-ad.action = idle
-scene.frame_set(int(idle.frame_range[0]))
-
+idle_frame = int(idle.frame_range[0])
 standing = {}
 for bone in UPPER:
-    pose_bone = arm.pose.bones[bone]
+    rot = curves(idle, bone, "rotation_quaternion")
+    loc = curves(idle, bone, "location")
+    if len(rot) != 4 or len(loc) != 3:
+        raise RuntimeError("Missing Idle curves for " + bone)
     standing[bone] = (
-        pose_bone.rotation_quaternion.copy(),
-        pose_bone.location.copy(),
+        Quaternion((rot[0].evaluate(idle_frame), rot[1].evaluate(idle_frame),
+                    rot[2].evaluate(idle_frame), rot[3].evaluate(idle_frame))),
+        Vector((loc[0].evaluate(idle_frame), loc[1].evaluate(idle_frame),
+                loc[2].evaluate(idle_frame))),
     )
 
-# Blend the crouch clips' upper-body curves toward that standing pose, keeping the
-# hips/legs untouched. WEIGHT is how much of the original crouch lean survives.
 def set_key(curve, frame, value):
     for point in curve.keyframe_points:
         if abs(point.co[0] - frame) < 0.001:
@@ -45,15 +46,10 @@ def set_key(curve, frame, value):
 for action_name in CROUCH_ACTIONS:
     action = bpy.data.actions[action_name]
     for bone in UPPER:
-        prefix = 'pose.bones["' + bone + '"].'
-        rot = {fc.array_index: fc for fc in action.fcurves
-               if fc.data_path == prefix + "rotation_quaternion"}
-        loc = {fc.array_index: fc for fc in action.fcurves
-               if fc.data_path == prefix + "location"}
-        if len(rot) != 4:
-            raise RuntimeError("Missing quaternion curves for " + bone)
-        if len(loc) != 3:
-            raise RuntimeError("Missing location curves for " + bone)
+        rot = curves(action, bone, "rotation_quaternion")
+        loc = curves(action, bone, "location")
+        if len(rot) != 4 or len(loc) != 3:
+            raise RuntimeError("Missing crouch curves for " + bone)
 
         frames = sorted(set(point.co[0]
                             for fc in rot.values()
@@ -75,7 +71,8 @@ for action_name in CROUCH_ACTIONS:
 
     print("BAKED", action_name)
 
-# Export only the two modified crouch actions as NLA takes.
+# Same export path as the known-good unbaked conversion: NLA takes, no active action.
+ad = arm.animation_data_create()
 for track in list(ad.nla_tracks):
     ad.nla_tracks.remove(track)
 for action_name in CROUCH_ACTIONS:
