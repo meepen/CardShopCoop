@@ -1,4 +1,4 @@
-# Customer-prefab crouch walk — checkpoint
+﻿# Customer-prefab crouch walk â€” checkpoint
 
 This is the checkpoint before adding the next body-sway / hand-motion pass.
 
@@ -46,7 +46,7 @@ Set the `src` path at the top of the script to the local AssetRipper export of
 
 1. Unity **6000.0.66f2**.
 2. Copy `%TEMP%\CustomerCrouchWalk.fbx` to
-   `Assets/CustomerCrouch/CustomerCrouch.fbx`.
+   `Assets/CustomerCrouchWalk/CustomerCrouchWalk.fbx`.
 3. Copy `BuildCustomerCrouchWalkBundle.cs` to `Assets/Editor/`.
 4. Set `CARDSHOP_REPO` and run
    **CardShopCoop > Build Customer Crouch Walk Bundle**:
@@ -66,3 +66,4 @@ The committed bundle now adds pelvis yaw/roll, a small counter-rotation through 
 head follow, a lighter arm swing and wrist follow-through. The no-chest-breathing rule stays:
 this is the customer's normal motion, not a breathing layer. `crouch-walk-checkpoint-1`
 remains the pre-sway checkpoint.
+

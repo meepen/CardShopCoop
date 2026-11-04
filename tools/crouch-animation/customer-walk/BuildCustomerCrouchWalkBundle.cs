@@ -8,11 +8,11 @@ using UnityEngine;
 /// Builds the customer-prefab crouch walk AssetBundle. The source FBX is the one exported by
 /// CrouchWalk.py from the exact game customer skeleton. This script is meant to live in
 /// <c>Assets/Editor/</c> of a Unity 6000.0.66f2 project, with the generated FBX copied to
-/// <c>Assets/CustomerCrouch/CustomerCrouch.fbx</c>.
+/// <c>Assets/CustomerCrouchWalk/CustomerCrouchWalk.fbx</c>.
 /// </summary>
 public static class BuildCustomerCrouchWalkBundle
 {
-    private const string FbxPath = "Assets/CustomerCrouch/CustomerCrouch.fbx";
+    private const string FbxPath = "Assets/CustomerCrouchWalk/CustomerCrouchWalk.fbx";
     private const string OutDir = "BuildCustomer";
     private const string BundleName = "customer-crouch-walk.bundle";
     private const string RepoRelativeTarget =
@@ -108,4 +108,5 @@ public static class BuildCustomerCrouchWalkBundle
         }
     }
 }
+
 
