@@ -12,10 +12,10 @@ namespace CardShopCoop.Modules.Presence
     /// <para>The game's customer animator (<c>Human_AnimCtrl</c>) is a shared asset used by every
     /// customer, worker and any other mod that clones a customer body. It has no crouch state.
     /// Instead of editing it or swapping in a modified controller, each avatar clone gets a
-    /// Playables graph: layer 0 is the game's untouched controller, and layer 1 is a `Body`+legs
-    /// crouch overlay whose weight lerps in and out. The game's <c>MoveSpeed</c> state machine
-    /// keeps driving the base layer, and the upper-body hold/grab/expression layers are
-    /// untouched.</para>
+    /// Playables graph: layer 0 is the game's untouched controller, and layer 1 is a
+    /// `Root`+`Body`+legs crouch overlay whose weight lerps in and out. The game's
+    /// <c>MoveSpeed</c> state machine keeps driving the base layer, and the upper-body
+    /// hold/grab/expression layers are untouched.</para>
     ///
     /// <para>The crouch clips are full humanoid takes. Baking a reduced lean into the FBX broke
     /// Unity's humanoid retargeting to the customer avatar, so the clips stay untouched and
@@ -141,14 +141,21 @@ namespace CardShopCoop.Modules.Presence
             graph.Connect(crouchMixer, 0, mixer, 1);
             mixer.SetInputWeight(1, 0f);
 
-            // The full crouch takes replace the central body and legs; PresenceCrouchUpperBody
-            // then damps the spine/chest/neck on the target skeleton. Arms, hands and head stay
-            // on the game's controller, preserving box holds, grabs and expressions.
+            // The full crouch takes replace the hips, central body and legs;
+            // PresenceCrouchUpperBody then damps the spine/chest/neck on the target skeleton.
+            // Arms, hands and head stay on the game's controller, preserving box holds, grabs
+            // and expressions.
             var mask = new AvatarMask();
-            for (var i = 0; i <= (int)AvatarMaskBodyPart.LastBodyPart; i++)
+            for (var i = 0; i < (int)AvatarMaskBodyPart.LastBodyPart; i++)
             {
                 mask.SetHumanoidBodyPartActive((AvatarMaskBodyPart)i, false);
             }
+            // Root is the humanoid hip bone. The Body part alone covers the chest and spine,
+            // not the hips, so without Root the legs bend but the character stays at standing
+            // height. Verified against the exact CustomerPrefab + Human_AnimCtrl + game Avatar:
+            // Body+legs left hips at z=0.983 and only hunched the chest; Root+Body+legs moved
+            // the hips to z=0.489, matching the crouch clip's own hip pose.
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Root, true);
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Body, true);
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftLeg, true);
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightLeg, true);
