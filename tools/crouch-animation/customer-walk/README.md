@@ -60,8 +60,9 @@ Set the `src` path at the top of the script to the local AssetRipper export of
      -logFile "$env:TEMP\customer-crouch-walk-build.log" -quit
    ```
 
-## Known next pass
+## Body sway / hand pass
 
-Add subtle body sway (pelvis yaw/roll with a small counter-rotation in the spine and
-head), a lighter arm swing, and wrist/hand follow-through. Keep the no-chest-breathing
-rule: this is the customer's normal motion, not a breathing layer.
+The committed bundle now adds pelvis yaw/roll, a small counter-rotation through the spine,
+head follow, a lighter arm swing and wrist follow-through. The no-chest-breathing rule stays:
+this is the customer's normal motion, not a breathing layer. `crouch-walk-checkpoint-1`
+remains the pre-sway checkpoint.

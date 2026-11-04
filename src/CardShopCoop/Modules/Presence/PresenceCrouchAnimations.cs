@@ -7,39 +7,37 @@ using UnityEngine.Playables;
 namespace CardShopCoop.Modules.Presence
 {
     /// <summary>
-    /// Loads the real humanoid crouch clips and blends them over one networked-player avatar.
+    /// Loads the customer-prefab crouch clips and blends them over one networked-player avatar.
     ///
     /// <para>The game's customer animator (<c>Human_AnimCtrl</c>) is a shared asset used by every
     /// customer, worker and any other mod that clones a customer body. It has no crouch state.
     /// Instead of editing it or swapping in a modified controller, each avatar clone gets a
     /// Playables graph: layer 0 is the game's untouched controller, and layer 1 is a
-    /// `Root`+`Body`+legs crouch overlay whose weight lerps in and out. The game's
-    /// <c>MoveSpeed</c> state machine keeps driving the base layer, and the upper-body
-    /// hold/grab/expression layers are untouched.</para>
+    /// `Root`+`Body`+arms+legs crouch overlay whose weight lerps in and out.</para>
     ///
-    /// <para>The crouch clips are full humanoid takes. Baking a reduced lean into the FBX broke
-    /// Unity's humanoid retargeting to the customer avatar, so the clips stay untouched and
-    /// <see cref="PresenceCrouchUpperBody"/> damps the spine/chest/neck on the actual skeleton
-    /// after the Animator. Hips and legs keep the full crouch; arms, hands and head are untouched.
-    /// The clips are CC0 Quaternius humanoid takes; the bundle carries the CC0 FBX so their
-    /// muscle data survives.</para>
+    /// <para>The two clips are authored on the customer prefab's own skeleton and proportions:
+    /// a 2.0 s crouch idle and a 1.333 s crouch walk. They contain the body sway, arm swing,
+    /// ankle roll and foot lift directly; there is no runtime torso dampener. Foot and toe bones
+    /// are added to the mask explicitly so the base controller cannot pin the feet.</para>
     /// </summary>
     internal static class PresenceCrouchAnimations
     {
-        // Default logical name for <EmbeddedResource Include="Assets\coopcrouch.bundle" />.
-        private const string ResourceName = "CardShopCoop.Assets.coopcrouch.bundle";
+        private const string IdleResourceName =
+            "CardShopCoop.Assets.customer-crouch-idle.bundle";
+        private const string WalkResourceName =
+            "CardShopCoop.Assets.customer-crouch-walk.bundle";
         private const float BlendSeconds = 0.22f;
         private const float WalkBlendStart = 0.1f;
         private const float WalkBlendEnd = 0.7f;
 
-        private static AssetBundle _bundle;
-        private static byte[] _bundleBytes;
+        private static AssetBundle _idleBundle;
+        private static AssetBundle _walkBundle;
         private static AnimationClip _crouchIdle;
         private static AnimationClip _crouchWalk;
 
         /// <summary>Per-avatar Playables graph. The controller playable is the game's original
-        /// controller; the crouch layer is masked to `Body`+legs so hold poses stay visible. The
-        /// layer weight is eased, so standing↔crouching never snaps.</summary>
+        /// controller; the crouch layer is masked to the hips, body, arms, head, fingers and legs.
+        /// The layer weight is eased, so standing↔crouching never snaps.</summary>
         internal sealed class CrouchVisual : IDisposable
         {
             public PlayableGraph Graph;
@@ -133,7 +131,7 @@ namespace CardShopCoop.Modules.Presence
             var idle = AnimationClipPlayable.Create(graph, _crouchIdle);
             var walk = AnimationClipPlayable.Create(graph, _crouchWalk);
             idle.SetSpeed(1.0);
-            walk.SetSpeed(0.85); // match the game's Base Layer.Walk state speed
+            walk.SetSpeed(1.0);
             graph.Connect(idle, 0, crouchMixer, 0);
             graph.Connect(walk, 0, crouchMixer, 1);
             crouchMixer.SetInputWeight(0, 1f);
@@ -141,10 +139,6 @@ namespace CardShopCoop.Modules.Presence
             graph.Connect(crouchMixer, 0, mixer, 1);
             mixer.SetInputWeight(1, 0f);
 
-            // The full crouch takes replace the hips, central body and legs;
-            // PresenceCrouchUpperBody then damps the spine/chest/neck on the target skeleton.
-            // Arms, hands and head stay on the game's controller, preserving box holds, grabs
-            // and expressions.
             var mask = new AvatarMask();
             for (var i = 0; i < (int)AvatarMaskBodyPart.LastBodyPart; i++)
             {
@@ -152,13 +146,29 @@ namespace CardShopCoop.Modules.Presence
             }
             // Root is the humanoid hip bone. The Body part alone covers the chest and spine,
             // not the hips, so without Root the legs bend but the character stays at standing
-            // height. Verified against the exact CustomerPrefab + Human_AnimCtrl + game Avatar:
-            // Body+legs left hips at z=0.983 and only hunched the chest; Root+Body+legs moved
-            // the hips to z=0.489, matching the crouch clip's own hip pose.
+            // height.
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Root, true);
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Body, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Head, true);
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftLeg, true);
             mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightLeg, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFootIK, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFootIK, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftArm, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightArm, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFingers, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFingers, true);
+            // The humanoid leg mask does not always carry the foot/toe transforms on every
+            // avatar; add them explicitly so the authored ankle roll is not pinned by the base
+            // controller.
+            for (var part = HumanBodyBones.LeftFoot; part <= HumanBodyBones.LeftToes; part++)
+            {
+                AddBone(mask, animator, part);
+            }
+            for (var part = HumanBodyBones.RightFoot; part <= HumanBodyBones.RightToes; part++)
+            {
+                AddBone(mask, animator, part);
+            }
             mixer.SetLayerMaskFromAvatarMask(1u, mask);
 
             // The graph is the sole pose source. Leaving the Animator's own controller assigned
@@ -179,27 +189,47 @@ namespace CardShopCoop.Modules.Presence
             };
         }
 
+        private static void AddBone(AvatarMask mask, Animator animator, HumanBodyBones part)
+        {
+            var bone = animator.GetBoneTransform(part);
+            if (bone != null)
+            {
+                mask.AddTransformPath(bone, true);
+            }
+        }
+
         private static void EnsureLoaded()
         {
-            if (_bundle != null && _crouchIdle != null && _crouchWalk != null)
+            if (_crouchIdle != null && _crouchWalk != null)
             {
                 return;
             }
 
+            _crouchIdle = LoadClip(IdleResourceName, "idle");
+            _crouchWalk = LoadClip(WalkResourceName, "walk");
+
+            CoopPlugin.Log.LogInfo("crouch animation bundles loaded: idle="
+                + _crouchIdle.length.ToString("F2") + "s walk="
+                + _crouchWalk.length.ToString("F2") + "s humanoid=True/True loop=True/True");
+        }
+
+        private static AnimationClip LoadClip(string resourceName, string label)
+        {
+            byte[] bytes;
             using (var stream = typeof(PresenceCrouchAnimations).Assembly
-                .GetManifestResourceStream(ResourceName))
+                .GetManifestResourceStream(resourceName))
             {
                 if (stream == null)
                 {
                     throw new InvalidOperationException(
-                        "crouch animation: missing embedded resource " + ResourceName);
+                        "crouch animation: missing embedded resource " + resourceName);
                 }
 
-                _bundleBytes = new byte[stream.Length];
+                bytes = new byte[stream.Length];
                 var read = 0;
-                while (read < _bundleBytes.Length)
+                while (read < bytes.Length)
                 {
-                    var count = stream.Read(_bundleBytes, read, _bundleBytes.Length - read);
+                    var count = stream.Read(bytes, read, bytes.Length - read);
                     if (count <= 0)
                     {
                         break;
@@ -209,63 +239,47 @@ namespace CardShopCoop.Modules.Presence
             }
 
             // LZ4 (ChunkBasedCompression) or uncompressed; LoadFromMemory rejects LZMA.
-            _bundle = AssetBundle.LoadFromMemory(_bundleBytes);
-            if (_bundle == null)
+            var bundle = AssetBundle.LoadFromMemory(bytes);
+            if (bundle == null)
             {
                 throw new InvalidOperationException(
-                    "crouch animation: AssetBundle.LoadFromMemory returned null");
+                    "crouch animation: AssetBundle.LoadFromMemory returned null for " + label);
+            }
+            if (label == "idle")
+            {
+                _idleBundle = bundle;
+            }
+            else
+            {
+                _walkBundle = bundle;
             }
 
-            // The bundle carries the CC0 FBX so its AnimationClip sub-assets keep their
-            // humanoid muscle data; load the clips by name and ignore the mesh/rig assets.
-            var clips = _bundle.LoadAllAssets<AnimationClip>();
+            var clips = bundle.LoadAllAssets<AnimationClip>();
             for (var i = 0; i < clips.Length; i++)
             {
-                if (clips[i] == null
-                    || clips[i].name.StartsWith("__preview__", StringComparison.Ordinal))
+                var clip = clips[i];
+                if (clip == null
+                    || clip.name.StartsWith("__preview__", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                if (clips[i].name.EndsWith("Crouch_Idle_Loop", StringComparison.Ordinal))
+
+                if (!clip.isHumanMotion)
                 {
-                    _crouchIdle = clips[i];
+                    throw new InvalidOperationException(
+                        "crouch animation: " + label + " clip is not humanoid");
                 }
-                else if (clips[i].name.EndsWith("Crouch_Fwd_Loop", StringComparison.Ordinal))
+                if (clip.wrapMode != WrapMode.Loop)
                 {
-                    _crouchWalk = clips[i];
+                    throw new InvalidOperationException(
+                        "crouch animation: " + label + " clip must be Loop");
                 }
+                return clip;
             }
 
-            if (_crouchIdle == null)
-            {
-                throw new InvalidOperationException(
-                    "crouch animation: bundle is missing Crouch_Idle_Loop");
-            }
-
-            // The pack's Unity Crouch_Fwd_Loop export is a T-pose in Unity, and the Blender
-            // converted take does not retarget to the customer avatar. Use the real humanoid
-            // crouch idle for the walk pose until a humanoid crouch-walk take is available; the
-            // player still visibly crouches instead of standing/T-posing.
-            _crouchWalk = _crouchIdle;
-
-            if (!_crouchIdle.isHumanMotion || !_crouchWalk.isHumanMotion)
-            {
-                throw new InvalidOperationException(
-                    "crouch animation: bundle clips are not humanoid ("
-                    + _crouchIdle.isHumanMotion + "/" + _crouchWalk.isHumanMotion + ")");
-            }
-
-            if (_crouchIdle.wrapMode != WrapMode.Loop || _crouchWalk.wrapMode != WrapMode.Loop)
-            {
-                throw new InvalidOperationException(
-                    "crouch animation: bundle clips must be Loop ("
-                    + _crouchIdle.wrapMode + "/" + _crouchWalk.wrapMode + ")");
-            }
-
-            CoopPlugin.Log.LogInfo("crouch animation bundle loaded: idle="
-                + _crouchIdle.length.ToString("F2") + "s walk="
-                + _crouchWalk.length.ToString("F2") + "s humanoid=True/True loop=True/True");
+            throw new InvalidOperationException(
+                "crouch animation: " + label + " bundle has no AnimationClip");
         }
     }
 }

@@ -126,13 +126,17 @@ def apply_pose(phase, ground_offset=0.0):
     pelvis = arm.pose.bones['pelvis']
     pelvis_target = Vector((0.015 * sway, 0.04,
         0.58 + 0.008 * bob + ground_offset))
+    pelvis_yaw = Quaternion((0, 0, 1), math.radians(3.0) * sway)
+    pelvis_roll = Quaternion((0, 1, 0), math.radians(1.5) * sway)
     pelvis.matrix = (Matrix.Translation(world_to_arm(pelvis_target))
-        @ rest_world['pelvis'].to_matrix().to_4x4())
+        @ (pelvis_yaw @ pelvis_roll @ rest_world['pelvis']).to_matrix().to_4x4())
     bpy.context.view_layer.update()
 
     lean = Quaternion((1, 0, 0), math.radians(5))
+    torso_yaw = Quaternion((0, 0, 1), math.radians(-2.0) * sway)
+    torso_roll = Quaternion((0, 1, 0), math.radians(-1.0) * sway)
     for bn in ['spine_01', 'spine_02', 'spine_03', 'neck_01']:
-        set_world_rotation(bn, lean @ rest_world[bn])
+        set_world_rotation(bn, torso_yaw @ torso_roll @ lean @ rest_world[bn])
     head_yaw = Quaternion((0, 0, 1), math.radians(4) * sway)
     head_pitch = Quaternion((1, 0, 0), math.radians(1.5) * bob)
     set_world_rotation('head', head_yaw @ head_pitch @ rest_world['head'])
@@ -174,8 +178,12 @@ def apply_pose(phase, ground_offset=0.0):
         Vector((hand_l_side * 0.15, 0.30, 0.60)))
     solve_two('upperarm_r', 'lowerarm_r', 'hand_r', right_arm,
         Vector((hand_r_side * 0.15, 0.30, 0.60)))
-    arm.pose.bones['hand_l'].rotation_quaternion = rest_local['hand_l']
-    arm.pose.bones['hand_r'].rotation_quaternion = rest_local['hand_r']
+    arm.pose.bones['hand_l'].rotation_quaternion = (
+        rest_local['hand_l'] @ Quaternion((1, 0, 0),
+            math.radians(4.0) * math.cos(phase)))
+    arm.pose.bones['hand_r'].rotation_quaternion = (
+        rest_local['hand_r'] @ Quaternion((1, 0, 0),
+            math.radians(4.0) * math.cos(phase + math.pi)))
 
 arm.animation_data_create()
 action = bpy.data.actions.new('CoopCustomerCrouchWalk')
