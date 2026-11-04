@@ -6,8 +6,9 @@ prefab. Instead, `Modules/Presence/PresenceCrouchAnimations.cs` builds a Playabl
 `CoopAvatar_*`:
 
 - layer 0 is the game's untouched controller and its normal `MoveSpeed`/hold/grab state machines;
-- layer 1 is a `Body`+legs crouch overlay with the full `Crouch_Idle_Loop`/`Crouch_Fwd_Loop`
-  takes;
+- layer 1 is a `Root`+`Body`+legs crouch overlay with the full `Crouch_Idle_Loop`/`Crouch_Fwd_Loop`
+  takes. `Root` is the humanoid hip bone; it is required or the avatar only hunches its chest at
+  standing height;
 - `PresenceCrouchUpperBody` runs after the Animator and blends the customer's spine/chest/neck
   back toward their captured standing rotations, leaving only 5% of the crouch lean. Hips and legs
   keep the full crouch; arms, hands and head are untouched;
@@ -36,6 +37,21 @@ Use the pack's **original `Unity/AnimationLibrary_Unity_Standard.fbx`**. Its
 `Crouch_Fwd_Loop` Unity export is a T-pose, and the Blender-converted GLB take does not retarget to
 the customer avatar, so the runtime currently uses the humanoid crouch idle for the walk pose too.
 That keeps the player visibly crouched rather than standing or T-posing while moving.
+
+## Exact-prefab verification
+
+`ExactCustomerCrouchTest.cs` reproduces the runtime graph on the game's real assets instead of a
+generic humanoid model. Export the installed game with AssetRipper, copy the script to
+`Assets/Editor/` in the exported project, then run **CardShopCoop > Test Exact Customer Crouch**
+(or `-executeMethod ExactCustomerCrouchTest.Run` in batch mode). It loads the exact
+`CustomerPrefab.prefab`, `Human_AnimCtrl.controller`, `Male_Combined_HPAvatar.asset` and the
+embedded `src/CardShopCoop/Assets/coopcrouch.bundle`, then asserts:
+
+- `Body`+legs leaves the hips at standing height (observed z=0.983) and only moves the chest;
+- `Root`+`Body`+legs moves the hips to the crouch take's own pose (observed z=0.489).
+
+The same run also confirms the crouch clip retargets and the hips change, which is the part the
+in-game "slight full-body hunch" report was missing.
 
 ## Rebuilding the bundle
 
