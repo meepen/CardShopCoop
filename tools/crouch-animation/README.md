@@ -31,16 +31,18 @@ normal animation.
 - Takes used: `Crouch_Idle_Loop` and `Crouch_Fwd_Loop`
 - Rig: normal-proportioned universal humanoid (not the KayKit chibi rig)
 
-The original pack's FBX exports (`Unity/` and `Unreal Engine/`) lose the `Crouch_Fwd_Loop` body
-animation on import and show a T-pose. `QuaterniusCrouch.fbx` in this folder was converted from the
-pack's `Godot/AnimationLibrary_Godot_Standard.glb` through Blender 4.5 with only the two crouch
-actions in NLA tracks; that preserves the humanoid animation on import.
+Use the pack's **original `Unity/AnimationLibrary_Unity_Standard.fbx`**. Its
+`Crouch_Idle_Loop` is the real humanoid take that retargets to the customer avatar. The pack's
+`Crouch_Fwd_Loop` Unity export is a T-pose, and the Blender-converted GLB take does not retarget to
+the customer avatar, so the runtime currently uses the humanoid crouch idle for the walk pose too.
+That keeps the player visibly crouched rather than standing or T-posing while moving.
 
 ## Rebuilding the bundle
 
 1. Install Unity **6000.0.66f2** (the version both live game builds use).
 2. Create a new 3D project.
-3. Copy `QuaterniusCrouch.fbx` to `Assets/QuaterniusCrouch/`.
+3. Copy the pack's `Unity/AnimationLibrary_Unity_Standard.fbx` to
+   `Assets/QuaterniusOriginal/`.
 4. Copy `BuildCrouchBundle.cs` to `Assets/Editor/`.
 5. Close/reopen the editor so the script compiles.
 6. Run it from **CardShopCoop > Build Crouch Bundle**, or in batch mode:

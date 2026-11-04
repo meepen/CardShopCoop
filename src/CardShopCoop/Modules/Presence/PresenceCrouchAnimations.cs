@@ -230,11 +230,17 @@ namespace CardShopCoop.Modules.Presence
                 }
             }
 
-            if (_crouchIdle == null || _crouchWalk == null)
+            if (_crouchIdle == null)
             {
                 throw new InvalidOperationException(
-                    "crouch animation: bundle is missing Crouch_Idle_Loop/Crouch_Fwd_Loop");
+                    "crouch animation: bundle is missing Crouch_Idle_Loop");
             }
+
+            // The pack's Unity Crouch_Fwd_Loop export is a T-pose in Unity, and the Blender
+            // converted take does not retarget to the customer avatar. Use the real humanoid
+            // crouch idle for the walk pose until a humanoid crouch-walk take is available; the
+            // player still visibly crouches instead of standing/T-posing.
+            _crouchWalk = _crouchIdle;
 
             if (!_crouchIdle.isHumanMotion || !_crouchWalk.isHumanMotion)
             {

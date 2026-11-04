@@ -6,7 +6,8 @@ using UnityEngine;
 
 public static class BuildCrouchBundle
 {
-    private const string FbxPath = "Assets/QuaterniusCrouch/QuaterniusCrouch.fbx";
+    private const string FbxPath =
+        "Assets/QuaterniusOriginal/AnimationLibrary_Unity_Standard.fbx";
     private const string OutDir = "Build";
     private const string BundleName = "coopcrouch.bundle";
 
