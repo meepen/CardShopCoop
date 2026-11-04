@@ -543,7 +543,8 @@ namespace CardShopCoop.UI
                 || component is SharedMaterials
                 || component is CC.CopyPose
                 || component is CC.ScaleCharacter
-                || component is CoopOwnedVisual;
+                || component is CoopOwnedVisual
+                || component.GetType().Namespace == "GA.AnimationInstancing";
         }
 
         private static void CopyMaterialArrays(SharedMaterials source, SharedMaterials target)

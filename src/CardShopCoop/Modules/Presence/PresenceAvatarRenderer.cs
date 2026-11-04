@@ -1390,7 +1390,8 @@ namespace CardShopCoop.Modules.Presence
 
                     var name = mb.GetType().Name;
                     if (name == "CopyPose" || name == "BlendshapeManager" || name == "ScaleCharacter"
-                        || name == "CharacterCustomization" || name == "TransformBone" || name == "MipBiasAdjust")
+                        || name == "CharacterCustomization" || name == "TransformBone" || name == "MipBiasAdjust"
+                        || mb.GetType().Namespace == "GA.AnimationInstancing")
                     {
                         continue;
                     }
@@ -2161,7 +2162,8 @@ namespace CardShopCoop.Modules.Presence
 
                     var tn = mb.GetType().Name;
                     if (tn == "CopyPose" || tn == "BlendshapeManager" || tn == "ScaleCharacter"
-                        || tn == "TransformBone" || tn == "MipBiasAdjust")
+                        || tn == "TransformBone" || tn == "MipBiasAdjust"
+                        || mb.GetType().Namespace == "GA.AnimationInstancing")
                     {
                         continue;
                     }
