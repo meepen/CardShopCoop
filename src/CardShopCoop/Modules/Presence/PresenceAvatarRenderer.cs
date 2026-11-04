@@ -50,6 +50,7 @@ namespace CardShopCoop.Modules.Presence
             // Human_AnimCtrl. The asset itself is never modified.
             public bool Crouching;
             public PresenceCrouchAnimations.CrouchVisual Crouch;
+            public PresenceCrouchUpperBody CrouchUpperBody;
             public TMPro.TMP_Text NameTag;
             public TMPro.TMP_Text EmoteTag;
             public Transform CarryAnchor;  // chest-bone attach point for a real carried box
@@ -1465,6 +1466,7 @@ namespace CardShopCoop.Modules.Presence
             av.HoldingBoxPoseSet = false;
             av.Crouch?.Dispose();
             av.Crouch = null;
+            av.CrouchUpperBody = null;
             av.EverPositioned = false;
         }
 
@@ -1487,6 +1489,7 @@ namespace CardShopCoop.Modules.Presence
             // dispose the per-avatar Playables graph exactly once.
             av.Crouch?.Dispose();
             av.Crouch = null;
+            av.CrouchUpperBody = null;
 
             if (av.CarryAnchor != null)
             {
@@ -1735,6 +1738,7 @@ namespace CardShopCoop.Modules.Presence
                     av.HoldingBoxPoseSet = false;
                     av.Crouch?.Dispose();
                     av.Crouch = null;
+                    av.CrouchUpperBody = null;
                     // Clear these even when a reference was already gone. Unity's fake-null
                     // references can otherwise leave stale props/signatures after a reload.
                     av.PackProp = null;
@@ -2243,6 +2247,9 @@ namespace CardShopCoop.Modules.Presence
                     ? av.Anim.runtimeAnimatorController.name : "<none>";
                 av.Crouch = PresenceCrouchAnimations.CreateGraph(av.Anim, av.Name);
                 av.Crouch.SetCrouching(av.Crouching);
+                var crouchUpperBody = clone.AddComponent<PresenceCrouchUpperBody>();
+                crouchUpperBody.Configure(av.Anim, av.Crouch);
+                av.CrouchUpperBody = crouchUpperBody;
 
                 var heightFactor = GetCharacterHeightFactor(cust?.m_CharacterCustom);
                 av.NameTag = MakeTag(clone.transform, av.Name, 2.25f * heightFactor, Color.white);

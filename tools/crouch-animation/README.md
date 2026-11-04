@@ -6,15 +6,18 @@ prefab. Instead, `Modules/Presence/PresenceCrouchAnimations.cs` builds a Playabl
 `CoopAvatar_*`:
 
 - layer 0 is the game's untouched controller and its normal `MoveSpeed`/hold/grab state machines;
-- layer 1 is a `Body`+legs crouch overlay with a `CoopCrouchIdle`/`CoopCrouchWalk` mixer;
-- the committed crouch clips are baked with only 5% of their original spine/chest/neck lean, so
-  the torso stays close to the game's standing silhouette while the hips/legs carry the stance;
-  arms, hands and head are not in the mask at all;
+- layer 1 is a `Body`+legs crouch overlay with the full `Crouch_Idle_Loop`/`Crouch_Fwd_Loop`
+  takes;
+- `PresenceCrouchUpperBody` runs after the Animator and blends the customer's spine/chest/neck
+  back toward their captured standing rotations, leaving only 5% of the crouch lean. Hips and legs
+  keep the full crouch; arms, hands and head are untouched;
 - the layer weight is eased in/out over 0.22 s, so standing↔crouching is a real cross-fade rather
   than an instant controller swap.
 
 The upper-body hold/grab/expression layers are not in the crouch mask, so box holds and other
-upper-body poses keep working while crouched.
+upper-body poses keep working while crouched. Baking the 5% lean into the FBX was tried and
+reverted: Unity's humanoid retargeting to the customer avatar broke and imported the take as a
+standing pose.
 
 There is no fallback: if the bundle, either clip, a clip's loop setting, or the avatar's controller
 is missing, the avatar spawn fails loudly with a clear log error instead of silently playing the
@@ -51,10 +54,13 @@ actions in NLA tracks; that preserves the humanoid animation on import.
      -logFile "$env:TEMP\crouch-build.log"
    ```
 
-The script renames the two takes to `CoopCrouchIdle` / `CoopCrouchWalk`, forces loop + in-place
-root settings, builds `coopcrouch.bundle` for StandaloneWindows64 with LZ4 compression, and copies
-it to `src/CardShopCoop/Assets/coopcrouch.bundle`. The plugin embeds that file as
-`CardShopCoop.Assets.coopcrouch.bundle`.
+The script configures the FBX as Humanoid, preserves the two real takes, sets their wrap mode to
+Loop, builds `coopcrouch.bundle` for StandaloneWindows64 with LZ4 compression, and copies it to
+`src/CardShopCoop/Assets/coopcrouch.bundle`. It deliberately does **not** assign
+`importer.clipAnimations` or rename the clips: doing that replaced the FBX takes with Unity's
+default standing pose. The plugin embeds the bundle as
+`CardShopCoop.Assets.coopcrouch.bundle` and finds the takes by their `Crouch_Idle_Loop` /
+`Crouch_Fwd_Loop` suffix.
 
 ## Runtime notes
 

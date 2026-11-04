@@ -17,10 +17,12 @@ namespace CardShopCoop.Modules.Presence
     /// keeps driving the base layer, and the upper-body hold/grab/expression layers are
     /// untouched.</para>
     ///
-    /// <para>The crouch clips are baked with only 5% of their spine/chest/neck lean, so the torso
-    /// stays close to the game's standing silhouette while the hips and legs carry the stance.
-    /// Arms, hands and head are not in the mask at all. The clips are CC0 Quaternius humanoid
-    /// takes; the bundle carries the CC0 FBX so their muscle data survives.</para>
+    /// <para>The crouch clips are full humanoid takes. Baking a reduced lean into the FBX broke
+    /// Unity's humanoid retargeting to the customer avatar, so the clips stay untouched and
+    /// <see cref="PresenceCrouchUpperBody"/> damps the spine/chest/neck on the actual skeleton
+    /// after the Animator. Hips and legs keep the full crouch; arms, hands and head are untouched.
+    /// The clips are CC0 Quaternius humanoid takes; the bundle carries the CC0 FBX so their
+    /// muscle data survives.</para>
     /// </summary>
     internal static class PresenceCrouchAnimations
     {
@@ -139,9 +141,9 @@ namespace CardShopCoop.Modules.Presence
             graph.Connect(crouchMixer, 0, mixer, 1);
             mixer.SetInputWeight(1, 0f);
 
-            // The crouch clips are already baked at a 5% torso lean. The mask only needs to
-            // replace the central body and legs; arms, hands and head stay on the game's
-            // controller, preserving box holds, grabs and expressions.
+            // The full crouch takes replace the central body and legs; PresenceCrouchUpperBody
+            // then damps the spine/chest/neck on the target skeleton. Arms, hands and head stay
+            // on the game's controller, preserving box holds, grabs and expressions.
             var mask = new AvatarMask();
             for (var i = 0; i <= (int)AvatarMaskBodyPart.LastBodyPart; i++)
             {
@@ -212,16 +214,17 @@ namespace CardShopCoop.Modules.Presence
             var clips = _bundle.LoadAllAssets<AnimationClip>();
             for (var i = 0; i < clips.Length; i++)
             {
-                if (clips[i] == null)
+                if (clips[i] == null
+                    || clips[i].name.StartsWith("__preview__", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                if (clips[i].name == "CoopCrouchIdle")
+                if (clips[i].name.EndsWith("Crouch_Idle_Loop", StringComparison.Ordinal))
                 {
                     _crouchIdle = clips[i];
                 }
-                else if (clips[i].name == "CoopCrouchWalk")
+                else if (clips[i].name.EndsWith("Crouch_Fwd_Loop", StringComparison.Ordinal))
                 {
                     _crouchWalk = clips[i];
                 }
@@ -230,7 +233,7 @@ namespace CardShopCoop.Modules.Presence
             if (_crouchIdle == null || _crouchWalk == null)
             {
                 throw new InvalidOperationException(
-                    "crouch animation: bundle is missing CoopCrouchIdle/CoopCrouchWalk");
+                    "crouch animation: bundle is missing Crouch_Idle_Loop/Crouch_Fwd_Loop");
             }
 
             if (!_crouchIdle.isHumanMotion || !_crouchWalk.isHumanMotion)

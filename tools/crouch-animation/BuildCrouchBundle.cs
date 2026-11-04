@@ -1,18 +1,9 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-/// <summary>
-/// Imports the CC0 Quaternius crouch takes as humanoid clips and builds the AssetBundle that
-/// CardShopCoop loads at runtime. Run from the Unity editor menu or in batch mode:
-///   Unity.exe -batchmode -quit -projectPath &lt;project&gt; -executeMethod BuildCrouchBundle.Build
-///
-/// The bundle contains QuaterniusCrouch.fbx itself (CC0), not the game's model or controller.
-/// Including the FBX preserves the humanoid muscle data on its AnimationClip sub-assets, which a
-/// copied .anim asset loses; the runtime loads the clips and leaves the mesh unused.
-/// </summary>
 public static class BuildCrouchBundle
 {
     private const string FbxPath = "Assets/QuaterniusCrouch/QuaterniusCrouch.fbx";
@@ -41,25 +32,33 @@ public static class BuildCrouchBundle
             ConfigureImporter();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
+            // Deliberately match the FBX's real take names. CoopCrouchIdle/CoopCrouchWalk
+            // only existed as the old renamed clips; renaming through clipAnimations replaced
+            // the take data with Unity's default standing pose.
             var clips = AssetDatabase.LoadAllAssetsAtPath(FbxPath)
                 .OfType<AnimationClip>()
+                .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal))
                 .ToList();
             foreach (var clip in clips)
             {
                 Debug.Log($"QCLIP '{clip.name}' type={clip.GetType().Name} "
-                    + $"human={clip.isHumanMotion} length={clip.length:F3}");
+                    + $"human={clip.isHumanMotion} length={clip.length:F3} "
+                    + $"wrap={clip.wrapMode}");
             }
 
-            var idle = clips.FirstOrDefault(c => c.name == "CoopCrouchIdle");
-            var walk = clips.FirstOrDefault(c => c.name == "CoopCrouchWalk");
+            var idle = clips.FirstOrDefault(c => c.name.EndsWith(
+                "Crouch_Idle_Loop", StringComparison.Ordinal));
+            var walk = clips.FirstOrDefault(c => c.name.EndsWith(
+                "Crouch_Fwd_Loop", StringComparison.Ordinal));
             if (idle == null || walk == null)
             {
-                throw new Exception("Renamed crouch clips were not found on " + FbxPath);
+                throw new Exception("Expected Crouch_Idle_Loop/Crouch_Fwd_Loop in " + FbxPath);
             }
 
-            if (!idle.isHumanMotion || !walk.isHumanMotion)
+            if (!idle.isHumanMotion || !walk.isHumanMotion
+                || idle.wrapMode != WrapMode.Loop || walk.wrapMode != WrapMode.Loop)
             {
-                throw new Exception("Quaternius crouch clips are not humanoid");
+                throw new Exception("Quaternius crouch clips are not humanoid/looping");
             }
 
             Directory.CreateDirectory(OutDir);
@@ -101,6 +100,15 @@ public static class BuildCrouchBundle
 
     private static void ConfigureImporter()
     {
+        // Clear the importer's persisted clip overrides from earlier builds. Those overrides
+        // still reference the old renamed clips and otherwise keep replacing the real takes.
+        var metaPath = FbxPath + ".meta";
+        if (File.Exists(metaPath))
+        {
+            File.Delete(metaPath);
+        }
+
+        AssetDatabase.ImportAsset(FbxPath, ImportAssetOptions.ForceSynchronousImport);
         var importer = (ModelImporter)AssetImporter.GetAtPath(FbxPath);
         if (importer == null)
         {
@@ -115,46 +123,20 @@ public static class BuildCrouchBundle
         importer.importLights = false;
         importer.importVisibility = false;
 
-        var clipAnimations = importer.defaultClipAnimations;
-        var renamed = 0;
-        foreach (var clip in clipAnimations)
-        {
-            if (clip.name == "Crouch_Idle_Loop")
-            {
-                clip.name = "CoopCrouchIdle";
-                renamed |= 1;
-            }
-            else if (clip.name == "Crouch_Fwd_Loop")
-            {
-                clip.name = "CoopCrouchWalk";
-                renamed |= 2;
-            }
-
-            if (clip.name == "CoopCrouchIdle" || clip.name == "CoopCrouchWalk")
-            {
-                clip.loopTime = true;
-                clip.loopPose = true;
-                clip.keepOriginalOrientation = true;
-                clip.keepOriginalPositionY = true;
-                clip.keepOriginalPositionXZ = true;
-                clip.heightFromFeet = false;
-            }
-        }
-
-        if (renamed != 3)
-        {
-            throw new Exception("Expected Crouch_Idle_Loop and Crouch_Fwd_Loop in " + FbxPath
-                + " but found: " + string.Join(", ", clipAnimations.Select(c => c.name)));
-        }
-
-        importer.clipAnimations = clipAnimations;
+        // Do NOT assign importer.clipAnimations. That replaces the FBX's real takes with
+        // Unity's default clip definitions, which imports the crouch as a standing pose.
         importer.SaveAndReimport();
 
-        // The Playables crouch layer drives the clips directly (not through an Animator state),
-        // so the clip's own wrap mode must loop. loopTime alone leaves m_WrapMode at Default.
-        foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(FbxPath).OfType<AnimationClip>())
+        foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(FbxPath)
+            .OfType<AnimationClip>())
         {
-            if (clip.name == "CoopCrouchIdle" || clip.name == "CoopCrouchWalk")
+            if (clip.name.StartsWith("__preview__", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (clip.name.EndsWith("Crouch_Idle_Loop", StringComparison.Ordinal)
+                || clip.name.EndsWith("Crouch_Fwd_Loop", StringComparison.Ordinal))
             {
                 clip.wrapMode = WrapMode.Loop;
                 EditorUtility.SetDirty(clip);
@@ -164,3 +146,4 @@ public static class BuildCrouchBundle
         AssetDatabase.SaveAssets();
     }
 }
+
