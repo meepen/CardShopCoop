@@ -49,7 +49,13 @@ field then maps that default to `null`. Callers never receive a half-valid entit
 host assigned. The sender's name snapshot travels with the id; `IsHost` is derived from id 0 and
 `IsSelf` is computed locally, so a reference is usable before the roster syncs. The public API
 addresses players as `ICoopPeer` objects (`Name`, `IsHost`, `IsSelf`, `Player`); there are no
-connection ids for players, and the transport `PeerConnection` type is internal.
+connection ids for players, and the transport `PeerConnection` type is internal. Live state is
+attached to the identity, not serialized into it: `PresenceApi` keeps one canonical
+`PlayerRef` per host-canonical id, and that ref's `State` (`PlayerState`, null until a sample
+exists) is updated in place. A ref decoded from a DTO resolves to the same instance as the
+roster entry once the roster knows that id; an id the session does not know stays a standalone
+reference and never enters the canonical table. The identity and its state are stable for the
+whole session.
 
 ## Lifecycle ownership
 

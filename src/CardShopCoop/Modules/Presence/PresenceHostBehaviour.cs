@@ -19,8 +19,6 @@ namespace CardShopCoop.Modules.Presence
         // identity for the roster and model entries; sends always address the peer handle.
         private readonly Dictionary<int, ICoopPeer> _joined = new();
         private readonly Dictionary<int, PresenceModelEntry> _models = new();
-        private readonly Dictionary<int, PresenceStateMessage> _latestStates = new();
-        private readonly Dictionary<int, PresenceHoldMessage> _latestHolds = new();
         private PresenceService _service;
         private float _stateTimer;
         private bool _shutdown;
@@ -94,10 +92,9 @@ namespace CardShopCoop.Modules.Presence
             var id = connection.Id;
             _joined.Remove(id);
             _models.Remove(id);
-            _latestStates.Remove(id);
-            _latestHolds.Remove(id);
             RuntimeContext.PeerPresence.Clear(id);
             _service?.Remove(id);
+            _service?.RemovePlayerState(id);
             SendToJoined(new PresenceRosterDeltaMessage
             {
                 Kind = PresenceEntityDeltaKind.Remove,
@@ -123,7 +120,6 @@ namespace CardShopCoop.Modules.Presence
             var id = PeerId(peer);
             RuntimeContext.PeerPresence.RecordAuthenticatedPosition(peer, message.Position);
             _service.ApplyState(id, message);
-            _latestStates[id] = CloneState(message);
             SendToJoined(new PresenceRelayStateMessage
             {
                 SenderId = id,
@@ -144,7 +140,6 @@ namespace CardShopCoop.Modules.Presence
             RuntimeContext.PeerPresence.RecordAuthenticatedHold(peer, message.Hold,
                 message.HoldTypes);
             _service.ApplyHold(id, message);
-            _latestHolds[id] = CloneHold(message);
             SendToJoined(new PresenceRelayHoldMessage
             {
                 SenderId = id,
@@ -212,25 +207,6 @@ namespace CardShopCoop.Modules.Presence
         }
 
         [MessageHandler]
-        private void HandleEmote(MessageContext context, PresenceEmoteMessage message)
-        {
-            var peer = context?.Peer;
-            if (message == null || !IsAuthenticatedSender(peer, context?.IsAuthenticated == true))
-            {
-                return;
-            }
-
-            var id = PeerId(peer);
-            _service.ShowEmote(id);
-            SendToJoined(new PresenceRelayTagMessage
-            {
-                SenderId = id,
-                Kind = 0,
-                Extra = default(EItemType),
-            }, peer);
-        }
-
-        [MessageHandler]
         private void HandleActivity(MessageContext context, PresenceActivityMessage message)
         {
             var peer = context?.Peer;
@@ -241,11 +217,10 @@ namespace CardShopCoop.Modules.Presence
 
             var id = PeerId(peer);
             _service.ShowActivity(id, (int)message.Pack);
-            SendToJoined(new PresenceRelayTagMessage
+            SendToJoined(new PresenceRelayActivityMessage
             {
                 SenderId = id,
-                Kind = 1,
-                Extra = message.Pack,
+                Pack = message.Pack,
             }, peer);
         }
 
@@ -312,8 +287,6 @@ namespace CardShopCoop.Modules.Presence
 
             _joined.Clear();
             _models.Clear();
-            _latestStates.Clear();
-            _latestHolds.Clear();
         }
 
         private void OnDestroy() => Shutdown();
@@ -323,42 +296,48 @@ namespace CardShopCoop.Modules.Presence
             var id = PeerId(peer);
             peer.Send(BuildRoster(id));
             peer.Send(BuildModelState());
-            if (_latestStates.TryGetValue(0, out var hostState))
+            if (_service.TryBuildLatestState(0, out var hostState))
             {
-                peer.Send(CloneState(hostState));
+                peer.Send(hostState);
             }
 
-            foreach (var pair in _latestStates)
+            foreach (var joinedId in _joined.Keys)
             {
-                if (pair.Key == 0 || pair.Key == id || !_joined.ContainsKey(pair.Key))
+                if (joinedId == id)
                 {
                     continue;
                 }
 
-                peer.Send(new PresenceRelayStateMessage
+                if (_service.TryBuildLatestState(joinedId, out var state))
                 {
-                    SenderId = pair.Key,
-                    State = CloneState(pair.Value),
-                });
+                    peer.Send(new PresenceRelayStateMessage
+                    {
+                        SenderId = joinedId,
+                        State = state,
+                    });
+                }
             }
 
-            if (_latestHolds.TryGetValue(0, out var hostHold))
+            if (_service.TryBuildLatestHold(0, out var hostHold))
             {
-                peer.Send(CloneHold(hostHold));
+                peer.Send(hostHold);
             }
 
-            foreach (var pair in _latestHolds)
+            foreach (var joinedId in _joined.Keys)
             {
-                if (pair.Key == 0 || pair.Key == id || !_joined.ContainsKey(pair.Key))
+                if (joinedId == id)
                 {
                     continue;
                 }
 
-                peer.Send(new PresenceRelayHoldMessage
+                if (_service.TryBuildLatestHold(joinedId, out var hold))
                 {
-                    SenderId = pair.Key,
-                    Hold = CloneHold(pair.Value),
-                });
+                    peer.Send(new PresenceRelayHoldMessage
+                    {
+                        SenderId = joinedId,
+                        Hold = hold,
+                    });
+                }
             }
         }
 
@@ -372,7 +351,6 @@ namespace CardShopCoop.Modules.Presence
             }
 
             _stateTimer = 0f;
-            _latestStates[0] = CloneState(state);
             SendToJoined(state);
             PublishLocalHold();
         }
@@ -386,7 +364,6 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            _latestHolds[0] = CloneHold(hold);
             SendToJoined(hold);
         }
 

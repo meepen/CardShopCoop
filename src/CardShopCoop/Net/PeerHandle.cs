@@ -41,7 +41,7 @@ namespace CardShopCoop.Net
         public PlayerRef Player
             => _connection?.Player
                 ?? PresenceApi.ResolvePlayerRef(_canonicalId)
-                ?? new PlayerRef(_canonicalId, Name, _isHost, _isSelf);
+                ?? PresenceApi.GetOrCreatePlayerRef(_canonicalId, Name);
 
         public void Send(INetMessage message)
         {
@@ -71,8 +71,8 @@ namespace CardShopCoop.Net
             connection.IsHost = isHost;
             connection.IsSelf = isSelf;
             connection.Player = PresenceApi.ResolvePlayerRef(canonicalId)
-                ?? new PlayerRef(canonicalId,
-                    ResolveName(connection, canonicalId, isHost, isSelf), isHost, isSelf);
+                ?? PresenceApi.GetOrCreatePlayerRef(canonicalId,
+                    ResolveName(connection, canonicalId, isHost, isSelf));
             // One send path for every way of addressing a peer: the connection object hands the
             // message to the same CoopCore.SendMessage the peer handle uses.
             connection.SendOverride ??= message =>
@@ -85,7 +85,7 @@ namespace CardShopCoop.Net
         }
 
         private static int CanonicalIdFor(PeerConnection connection)
-            => CoopCore.Role == CoopRole.Client && connection.Id == 1 ? 0 : connection.Id;
+            => PresenceApi.CanonicalIdForConnection(connection.Id);
 
         private static string ResolveName(PeerConnection connection, int canonicalId, bool isHost,
             bool isSelf)
@@ -95,7 +95,7 @@ namespace CardShopCoop.Net
                 return PresenceApi.LocalPlayerName;
             }
 
-            var name = PresenceApi.PeerName(canonicalId);
+            var name = PresenceApi.PeerNameForCanonical(canonicalId);
             if (!string.IsNullOrEmpty(name))
             {
                 return name;
@@ -131,8 +131,10 @@ namespace CardShopCoop.Net
                 return new PeerHandle(null, 0, true, true);
             }
 
-            var id = CoopCore.LocalConnectionId;
-            return new PeerHandle(null, id >= 0 ? id : 0, false, true);
+            // Do not fall back to canonical 0: that is the host, and a client that has not
+            // received Welcome.SelfId yet must not report the host as itself. Player stays null
+            // until the transport assigns the real canonical id.
+            return new PeerHandle(null, CoopCore.LocalConnectionId, false, true);
         }
 
         /// <summary>The host's player handle: self on the host, the connection-1 peer on a

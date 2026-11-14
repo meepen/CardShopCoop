@@ -47,6 +47,7 @@ namespace CardShopCoop.Modules.Presence
     public static class PresenceApi
     {
         private static readonly Dictionary<int, string> Names = new();
+        private static readonly Dictionary<int, PlayerRef> PlayerRefs = new();
         private static Func<string> _localName;
 
         public static string LocalPlayerName => _localName?.Invoke() ?? CoopPlugin.PlayerName.Value;
@@ -87,6 +88,13 @@ namespace CardShopCoop.Modules.Presence
 
 
             Names[connectionId] = string.IsNullOrWhiteSpace(name) ? "Player " + connectionId : name;
+            var canonicalId = CanonicalIdForConnection(connectionId);
+            if (PlayerRefs.TryGetValue(canonicalId, out var player))
+            {
+                player.Update(Names[connectionId], canonicalId == 0, IsLocalCanonicalId(canonicalId),
+                    trustedName: true);
+            }
+
             NotifyRosterChanged();
         }
 
@@ -103,25 +111,114 @@ namespace CardShopCoop.Modules.Presence
         }
 
         /// <summary>Resolves a host-canonical player id (0 = host, 1..N = clients) from the
-        /// current roster. Null when the roster does not know it.</summary>
+        /// current roster. Null when the roster does not know it. The same <see cref="PlayerRef"/>
+        /// instance is returned for a given id for the whole session.</summary>
         internal static PlayerRef ResolvePlayerRef(int canonicalId)
+        {
+            return TryFindSessionPlayer(canonicalId, out var player)
+                ? GetOrCreatePlayerRef(canonicalId, player.Name)
+                : null;
+        }
+
+        /// <summary>
+        /// Returns the one canonical <see cref="PlayerRef"/> for a host-canonical player id,
+        /// creating it on first use and refreshing its roster data on later calls. A reference
+        /// decoded from the wire and a reference from the live roster therefore compare and
+        /// dereference as the same object.
+        ///
+        /// An untrusted id that the roster does not know produces a standalone reference instead
+        /// of entering the session table, so a malformed DTO cannot grow the canonical registry.
+        /// </summary>
+        internal static PlayerRef GetOrCreatePlayerRef(int canonicalId, string name)
+            => GetOrCreatePlayerRef(canonicalId, name, trustedName: true);
+
+        /// <summary>
+        /// A reference decoded from a message. Its name is only a fallback until the roster
+        /// supplies one, and an id the roster does not know never enters the canonical table.
+        /// </summary>
+        internal static PlayerRef GetOrCreateWirePlayerRef(int canonicalId, string name)
+            => GetOrCreatePlayerRef(canonicalId, name, trustedName: false);
+
+        private static PlayerRef GetOrCreatePlayerRef(int canonicalId, string name,
+            bool trustedName)
+        {
+            if (canonicalId < 0)
+            {
+                return null;
+            }
+
+            var isHost = canonicalId == 0;
+            var isSelf = IsLocalCanonicalId(canonicalId);
+            if (PlayerRefs.TryGetValue(canonicalId, out var player))
+            {
+                player.Update(name, isHost, isSelf, trustedName);
+                return player;
+            }
+
+            player = new PlayerRef(canonicalId, name, isHost, isSelf);
+            if (trustedName || IsSessionPlayer(canonicalId))
+            {
+                PlayerRefs[canonicalId] = player;
+            }
+
+            return player;
+        }
+
+        /// <summary>The display name for a host-canonical id, addressing the transport-keyed
+        /// roster with the connection id that id maps to on this peer.</summary>
+        internal static string PeerNameForCanonical(int canonicalId)
+            => PeerName(ConnectionIdForCanonical(canonicalId));
+
+        /// <summary>Host-canonical id for a transport connection id (0 is the host).</summary>
+        internal static int CanonicalIdForConnection(int connectionId)
+            => CoopCore.Role == CoopRole.Client && connectionId == 1 ? 0 : connectionId;
+
+        private static int ConnectionIdForCanonical(int canonicalId)
+            => CoopCore.Role == CoopRole.Client && canonicalId == 0 ? 1 : canonicalId;
+
+        /// <summary>This peer's own host-canonical id, or -1 before a client is assigned one.</summary>
+        internal static int LocalCanonicalId
+        {
+            get
+            {
+                if (CoopCore.Role == CoopRole.Host)
+                {
+                    return 0;
+                }
+
+                return CoopCore.Role == CoopRole.Client ? CoopCore.LocalConnectionId : -1;
+            }
+        }
+
+        private static bool IsSessionPlayer(int canonicalId)
+            => TryFindSessionPlayer(canonicalId, out _);
+
+        private static bool TryFindSessionPlayer(int canonicalId, out PresencePlayer player)
         {
             var players = SessionPlayers;
             for (var i = 0; i < players.Count; i++)
             {
-                var player = players[i];
-                var id = player.IsHost ? 0 : player.Id;
-                if (id == canonicalId)
+                var candidate = players[i];
+                if ((candidate.IsHost ? 0 : candidate.Id) == canonicalId)
                 {
-                    return new PlayerRef(id, player.Name, player.IsHost, player.IsSelf);
+                    player = candidate;
+                    return true;
                 }
             }
 
-            return null;
+            player = default(PresencePlayer);
+            return false;
         }
+
+        /// <summary>The live state for a player, or null until that player has a current sample.</summary>
+        internal static PlayerState GetPlayerState(int canonicalId)
+            => PresenceService.Active?.GetPlayerState(canonicalId);
 
         internal static void RemovePeer(int connectionId)
         {
+            // Keep the canonical PlayerRef for the id for the rest of the session. A rejoin that
+            // reuses the host-assigned id must hand out the same identity object, and a
+            // disconnected player's state is already marked unavailable by the presence service.
             if (Names.Remove(connectionId))
             {
                 NotifyRosterChanged();
@@ -131,8 +228,12 @@ namespace CardShopCoop.Modules.Presence
         internal static void ClearPeerNames()
         {
             Names.Clear();
+            PlayerRefs.Clear();
             NotifyRosterChanged();
         }
+
+        internal static bool IsLocalCanonicalId(int canonicalId)
+            => canonicalId >= 0 && canonicalId == LocalCanonicalId;
 
         /// <summary>A copy of one session member's appearance, keyed by the roster connection id
         /// (0 is the host on its own screen; 1 is the host as a client sees it). False when no
@@ -292,7 +393,6 @@ namespace CardShopCoop.Modules.Presence
             => PresenceService.Active?.SetModel(female, modelIndex);
         public static void SetNsfwAllowed(bool allowed) => PresenceService.Active?.SetNsfwAllowed(allowed);
 
-        public static void SendEmote() => PresenceClientBehaviour.Active?.SendEmote();
         public static void SendActivity(EItemType pack) => PresenceClientBehaviour.Active?.SendActivity(pack);
     }
 }

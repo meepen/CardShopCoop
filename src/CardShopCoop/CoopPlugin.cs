@@ -44,7 +44,6 @@ namespace CardShopCoop
         public static ConfigEntry<bool> NameOverride;
         public static ConfigEntry<float> SendRateHz;
         public static ConfigEntry<bool> AllowNsfw;
-        public static ConfigEntry<KeyCode> EmoteKey;
         public static ConfigEntry<int> ClientWorldSlot;
         public static ConfigEntry<float> ServeReach;
         public static ConfigEntry<bool> AllowCrossBuildJoin;
@@ -106,8 +105,6 @@ namespace CardShopCoop
 
             AllowNsfw = Config.Bind("Player", "AllowNsfw", false,
                 "Allow nude/NSFW character appearances. When off, new characters get a random clothed preset, the Nude wardrobe option is hidden, and fully nude players are shown in the game's random clothed customer look. When on, you may choose Nude and you will see other players who chose it.");
-            EmoteKey = Config.Bind("Keys", "EmoteKey", KeyCode.G,
-                "Sends a wave emote that pops above your avatar.");
             ClientWorldSlot = Config.Bind("Network", "ClientWorldSlot", -100,
                 "Save slot the co-op world uses when JOINING someone. The default -100 is a reserved negative slot the save UI never shows, so your own local saves (0-3) are never touched. Only change this if you need the borrowed world to live at a specific slot.");
             ServeReach = Config.Bind("Player", "ServeReach", 1.6f,

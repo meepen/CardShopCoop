@@ -459,6 +459,65 @@ foreach (ICoopPeer peer in Context.Peers) // the other players
 On a client, `peer.Send` only works when the peer is the host. On the host, it works for any peer.
 A client's `Context.Broadcast` sends to the host.
 
+### Player state
+
+A `PlayerRef` exposes that player's live in-game state through `State`. It is null outside a
+session and until the first state sample for that player is available; once it is non-null, the
+same instance stays alive for the rest of the session and updates in place. Read the properties
+directly instead of copying them into your own snapshot:
+
+```csharp
+PlayerState self = Context.Self.Player.State;
+if (self != null)
+{
+    CoopLog.Info("I am at " + self.Position + ", crouching: " + self.Crouching);
+}
+
+foreach (PlayerRef player in Context.Players)
+{
+    PlayerState state = player.State;
+    if (state == null)
+    {
+        continue; // no sample yet, or the player just left
+    }
+
+    CoopLog.Info(player.Name + " is at " + state.Position
+        + ", holding " + state.Hold
+        + ", sample age " + state.Age);
+}
+```
+
+`State` works on both host and client for every player in `Context.Players`, including players
+on another client; the host relays their samples. `Position` is the player's body, not the camera.
+`CameraPosition` and `CameraRotation` are the player's view, which is useful for aiming or
+proximity features.
+
+| Field | Meaning |
+| --- | --- |
+| `Position`, `Yaw` | Body position and horizontal facing |
+| `CameraPosition`, `CameraRotation` | The player's camera pose |
+| `Speed` | Horizontal movement speed reported by the sender |
+| `Crouching` | The game's crouch stance flag |
+| `Hold` | `None`, `Box`, `Items`, `Cards`, or `CardAlbum` |
+| `HeldItemTypes` | Product types in a held box, or every hand-held item type |
+| `IsHoldingBigBox` | Whether a held box is the large size |
+| `HeldCards`, `HeldCardCount` | Cards fanned in the player's hand; the card values are snapshots |
+| `IsFemale`, `ModelIndex`, `CustomizationJson` | The player's current appearance |
+| `Age` | How long ago the last presence sample arrived (zero for yourself) |
+| `IsAvailable` | False once the player leaves or the session ends; a cached instance stops being current |
+
+An item from a content pack this PC does not have arrives as `EItemType.None`, matching what the
+avatar can render locally.
+
+The value is read-only and must be read on the Unity main thread. If you keep a
+`PlayerState` instance, check `IsAvailable` before acting on it; `PlayerRef.State` returns null
+once the player leaves. Change the world through the
+normal game path or a co-op action, not by writing into this object. `PlayerRef` instances
+themselves are canonical for the session: the
+roster, `peer.Player`, and a `PlayerRef` decoded from a DTO all resolve to the same instance for
+the same player. A `PlayerRef` in a DTO is still a sender-supplied reference, not authentication;
+use `CoopMessageContext.Peer` for the sender.
+
 ## 8. Identity and message rules
 
 - A DTO is a `[NetworkMessage]` class implementing `INetMessage`, with a parameterless
@@ -469,7 +528,9 @@ A client's `Context.Broadcast` sends to the host.
 - Use `PlayerRef` to name a player. `Context.Self.Player`, `Context.Host.Player`, and
   `peer.Player` are the `PlayerRef`s for the roster. `Context.Players` is the full roster, host
   first and including this player; use it when a DTO must name someone other than the sender. A
-  `PlayerRef` is presentation data, not authentication.
+  `PlayerRef` is presentation data, not authentication. `PlayerRef.State` is the live in-game
+  state for that player, or null until a sample is available; the instance is stable and updates
+  in place.
 - The authenticated sender of a message is `CoopMessageContext.Peer`. Its `Player` is the
   sender's `PlayerRef` and its `Name` is safe to log. Never trust a player field inside a DTO.
 - On the host, `ActionMessage.Peer` is filled with the same authenticated sender before the
@@ -543,6 +604,7 @@ Register once at plugin load and treat it as process-lifetime. Do not dispose th
 | Send to one peer | `peer.Send(msg)` |
 | Read this player, the host, and the other players | `Context.Self`, `Context.Host`, `Context.Peers` |
 | Read the full player roster, including this player | `Context.Players` |
+| Read a player's position, camera, crouch, hold, or appearance | `player.State` (`PlayerState`, null until available) |
 | Run code when a peer joins | `[OnClientJoined]`, `[OnFullyJoined]` |
 | Log | `CoopLog.Info/Warn/Error` |
 | Resolve an optional game type | `CoopReflection.OptionalType/Field/Method/Property` |

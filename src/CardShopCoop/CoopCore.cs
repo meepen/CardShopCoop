@@ -524,8 +524,6 @@ namespace CardShopCoop
             Shutdown("disconnected");
         }
 
-        public void SendEmote() => PresenceApi.SendEmote();
-
         private void BeginSession(CoopRole role)
         {
             _shutdownCompleted = false;
@@ -2093,11 +2091,6 @@ namespace CardShopCoop
             UI.CoopScreen.Tick();
             UI.CoopHud.Tick();
             SessionInputRuntime.SetWindowModal(UI.CoopScreen.IsOpen && InGameplayScene());
-            if (Role != CoopRole.None && Input.GetKeyDown(CoopPlugin.EmoteKey.Value)
-                && !NativeTextInputFocused())
-            {
-                SendEmote();
-            }
 
             if (SaveTransferApi.GuestBorrowedWorld && Role == CoopRole.None && !InGameLevel())
             {

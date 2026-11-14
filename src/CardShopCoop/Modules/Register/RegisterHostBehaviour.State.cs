@@ -74,7 +74,7 @@ namespace CardShopCoop.Modules.Register
         /// host-owned counter publishable during the small window before the presence roster is
         /// built.</summary>
         private PlayerRef HostSelf()
-            => Context?.Self?.Player ?? new PlayerRef(0, null, true, true);
+            => Context?.Self?.Player ?? PresenceApi.GetOrCreatePlayerRef(0, null);
 
         /// <summary>Reads the effective owner from the authoritative snapshot and the game's manned
         /// state. A snapshot from before the manning hook still resolves the host as the owner, and
@@ -312,7 +312,7 @@ namespace CardShopCoop.Modules.Register
 
             var counters = RegisterInterop.Counters;
             var player = PresenceApi.ResolvePlayerRef(connection.Id)
-                ?? new PlayerRef(connection.Id, connection.Name, connection.Id == 0, false);
+                ?? PresenceApi.GetOrCreatePlayerRef(connection.Id, connection.Name);
             for (var i = 0; i < counters.Count; i++)
             {
                 var counter = counters[i];

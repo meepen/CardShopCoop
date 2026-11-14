@@ -152,26 +152,18 @@ namespace CardShopCoop.Modules.Presence
     }
 
     [NetworkMessage]
-    public sealed class PresenceEmoteMessage : INetMessage
-    {
-        public byte Emote;
-    }
-
-    [NetworkMessage]
     public sealed class PresenceActivityMessage : INetMessage
     {
-        public byte Activity;
         public EItemType Pack;
     }
 
-    /// <summary>Host-to-client visual event. SenderId is authoritative and uses the same
+    /// <summary>Host-to-client activity event. SenderId is authoritative and uses the same
     /// canonical player id space as PresenceRelayStateMessage.</summary>
     [NetworkMessage]
-    public sealed class PresenceRelayTagMessage : INetMessage
+    public sealed class PresenceRelayActivityMessage : INetMessage
     {
         public int SenderId;
-        public byte Kind;
-        public EItemType Extra;
+        public EItemType Pack;
     }
 
     /// <summary>Module-local copy of the legacy PlayerState converter. Item ids are translated

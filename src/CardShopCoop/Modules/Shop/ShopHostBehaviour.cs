@@ -460,7 +460,7 @@ namespace CardShopCoop.Modules.Shop
             }
 
             return PresenceApi.ResolvePlayerRef(owner)
-                ?? new PlayerRef(owner, PeerDisplayName(owner), owner == 0, false);
+                ?? PresenceApi.GetOrCreatePlayerRef(owner, PeerDisplayName(owner));
         }
 
         private void ShowBusyNotice()

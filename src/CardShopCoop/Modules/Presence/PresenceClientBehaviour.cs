@@ -156,7 +156,7 @@ namespace CardShopCoop.Modules.Presence
                 seen.Add(entry.Id);
                 _rosterIds.Add(entry.Id);
                 _rosterNames[entry.Id] = entry.Name;
-                _service.SetName(1000 + entry.Id, entry.Name);
+                _service.SetName(PresenceApi.CanonicalIdForConnection(entry.Id), entry.Name);
             }
 
             var stale = new List<int>();
@@ -172,11 +172,12 @@ namespace CardShopCoop.Modules.Presence
             {
                 _rosterIds.Remove(id);
                 _rosterNames.Remove(id);
-                _service.Remove(1000 + id);
+                _service.Remove(id);
+                _service.RemovePlayerState(id);
             }
 
             var hostName = RuntimeContext.PeerName?.Invoke(1);
-            _service.SetName(1, string.IsNullOrEmpty(hostName) ? "Host" : hostName);
+            _service.SetName(0, string.IsNullOrEmpty(hostName) ? "Host" : hostName);
 
             if (_selfId > 0 && _pendingModelState != null)
             {
@@ -196,12 +197,12 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            var avatarId = 1000 + message.Id;
             if (message.Kind == PresenceEntityDeltaKind.Remove)
             {
                 _rosterIds.Remove(message.Id);
                 _rosterNames.Remove(message.Id);
-                _service.Remove(avatarId);
+                _service.Remove(message.Id);
+                _service.RemovePlayerState(message.Id);
                 PresenceApi.NotifyRosterChanged();
                 return;
             }
@@ -213,7 +214,7 @@ namespace CardShopCoop.Modules.Presence
 
             _rosterIds.Add(message.Id);
             _rosterNames[message.Id] = message.Entry.Name;
-            _service.SetName(avatarId, message.Entry.Name);
+            _service.SetName(message.Id, message.Entry.Name);
             PresenceApi.NotifyRosterChanged();
         }
 
@@ -225,7 +226,7 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            _service.ApplyState(1, message);
+            _service.ApplyState(0, message);
         }
 
         [MessageHandler]
@@ -236,7 +237,7 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            _service.ApplyState(1000 + message.SenderId, message.State);
+            _service.ApplyState(message.SenderId, message.State);
         }
 
         [MessageHandler]
@@ -247,7 +248,7 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            _service.ApplyHold(1, message);
+            _service.ApplyHold(0, message);
         }
 
         [MessageHandler]
@@ -258,7 +259,7 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            _service.ApplyHold(1000 + message.SenderId, message.Hold);
+            _service.ApplyHold(message.SenderId, message.Hold);
         }
 
         [MessageHandler]
@@ -307,9 +308,8 @@ namespace CardShopCoop.Modules.Presence
                     continue;
                 }
 
-                var avatarId = entry.Id == 0 ? 1 : 1000 + entry.Id;
                 _modelIds.Add(entry.Id);
-                _service.SetModel(avatarId, entry);
+                _service.SetModel(entry.Id, entry);
             }
 
             var stale = new List<int>();
@@ -325,7 +325,8 @@ namespace CardShopCoop.Modules.Presence
             {
                 _modelIds.Remove(id);
                 _models.Remove(RosterModelId(id));
-                _service.Remove(id == 0 ? 1 : 1000 + id);
+                _service.Remove(id);
+                _service.RemoveModel(id);
             }
         }
 
@@ -341,7 +342,8 @@ namespace CardShopCoop.Modules.Presence
             {
                 _modelIds.Remove(message.Id);
                 _models.Remove(RosterModelId(message.Id));
-                _service.Remove(message.Id == 0 ? 1 : 1000 + message.Id);
+                _service.Remove(message.Id);
+                _service.RemoveModel(message.Id);
                 return;
             }
 
@@ -359,31 +361,18 @@ namespace CardShopCoop.Modules.Presence
 
             _models[RosterModelId(message.Id)] = Clone(message.Entry);
             _modelIds.Add(message.Id);
-            _service.SetModel(message.Id == 0 ? 1 : 1000 + message.Id, message.Entry);
+            _service.SetModel(message.Id, message.Entry);
         }
 
         [MessageHandler]
-        private void HandleRelayTag(MessageContext context, PresenceRelayTagMessage message)
+        private void HandleRelayActivity(MessageContext context, PresenceRelayActivityMessage message)
         {
             if (message == null)
             {
                 return;
             }
 
-            var avatarId = 1000 + message.SenderId;
-            if (message.Kind == 0)
-            {
-                _service.ShowEmote(avatarId);
-            }
-            else if (message.Kind == 1)
-            {
-                _service.ShowActivity(avatarId, (int)message.Extra);
-            }
-            else
-            {
-                throw new ArgumentOutOfRangeException(nameof(message.Kind), message.Kind,
-                    "Unknown authoritative presence tag discriminator.");
-            }
+            _service.ShowActivity(message.SenderId, (int)message.Pack);
         }
 
         /// <summary>The host connection dropped: remove the remote avatars/names immediately so
@@ -404,21 +393,14 @@ namespace CardShopCoop.Modules.Presence
             _joined = false;
             _pendingModelRequests = 0;
             _service?.ClearRemoteAvatars();
-        }
-
-        internal void SendEmote()
-        {
-            if (CanSendIntent())
-            {
-                Context.Send(new PresenceEmoteMessage { Emote = 0 });
-            }
+            _service?.ClearPlayerStates();
         }
 
         internal void SendActivity(EItemType pack)
         {
             if (CanSendIntent())
             {
-                Context.Send(new PresenceActivityMessage { Activity = 1, Pack = pack });
+                Context.Send(new PresenceActivityMessage { Pack = pack });
             }
         }
 

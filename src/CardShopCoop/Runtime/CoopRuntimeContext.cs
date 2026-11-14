@@ -145,13 +145,17 @@ namespace CardShopCoop.Runtime
                 for (var i = 0; i < players.Count; i++)
                 {
                     var player = players[i];
-                    result.Add(new PlayerRef(player.IsHost ? 0 : player.Id, player.Name,
-                        player.IsHost, player.IsSelf));
+                    var id = player.IsHost ? 0 : player.Id;
+                    result.Add(PresenceApi.GetOrCreatePlayerRef(id, player.Name));
                 }
 
                 return result;
             }
         }
+
+        /// <summary>The stable live state for one session player, or null until available.</summary>
+        PlayerState ICoopContext.GetPlayerState(PlayerRef player)
+            => player == null ? null : PresenceApi.GetPlayerState(player.Id);
 
         /// <summary>A client sends to the host. The host fans out with
         /// <see cref="Broadcast"/>.</summary>

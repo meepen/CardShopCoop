@@ -29,19 +29,6 @@ namespace CardShopCoop
             return PresenceApi.TryGetLocalPlayerPosition(out position);
         }
 
-        // True while the game's own text input has focus, so our key handling must not steal it.
-        internal static bool NativeTextInputFocused()
-        {
-            var sel = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
-            if (sel == null)
-            {
-                return false;
-            }
-
-            var tmp = sel.GetComponent<TMPro.TMP_InputField>();
-            return tmp != null && tmp.isFocused;
-        }
-
     }
 }
 

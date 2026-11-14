@@ -111,6 +111,14 @@ namespace CardShopCoop.Api
             get;
         }
 
+        /// <summary>
+        /// The live state of one session player, or null outside a session, before that player has
+        /// a first state sample, or after the player leaves. The returned instance is stable for
+        /// the session and updates in place; use <see cref="PlayerState.Age"/> to judge how stale
+        /// a remote sample is, and <see cref="PlayerState.IsAvailable"/> on a cached instance.
+        /// </summary>
+        PlayerState GetPlayerState(PlayerRef player);
+
         /// <summary>Client: sends to the host. Host: sends to this machine's own player.</summary>
         void Send(INetMessage message);
 

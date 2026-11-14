@@ -32,6 +32,7 @@ namespace CardShopCoop.Modules.Presence
             AccessTools.Field(typeof(InteractablePackagingBox_Item), "m_ItemType");
 
         private readonly CoopRuntimeContext _context;
+        private readonly PresenceStateMessage _localState = new();
         private readonly List<int> _holdTypes = new();
         private readonly List<CardData> _holdCards = new();
         private readonly List<int> _lastHoldTypes = new();
@@ -58,6 +59,9 @@ namespace CardShopCoop.Modules.Presence
         private bool _hasCrouchLogged;
         private bool _shutdown;
         private int _modelGeneration;
+        // One stable public state object per host-canonical player id. It is updated in place from
+        // the same samples that drive rendering and the join baseline.
+        private readonly Dictionary<int, PlayerState> _playerStates = new();
 
         internal static PresenceService Active
         {
@@ -71,6 +75,9 @@ namespace CardShopCoop.Modules.Presence
             // Bridge the renderer's avatar-spawn notification to the narrow PresenceApi event so
             // features riding an avatar skeleton (a carried box) can re-resolve their anchor.
             _renderer.RemoteAvatarsChanged = PresenceApi.NotifyRemoteAvatarsChanged;
+            // Appearance changes originate in the editor, a preset, undo, and the censor path.
+            // Keep the public state in step without duplicating those call sites.
+            ModelChanged += OnModelChangedForState;
         }
 
         internal Action<PresenceModelEntry> ModelChanged;
@@ -87,6 +94,8 @@ namespace CardShopCoop.Modules.Presence
             if (_context.InGame())
             {
                 ResolvePlayer();
+                UpdateLocalPlayerState();
+                RefreshLocalPlayerHold();
                 if (_context.PreloadHold?.Invoke() != true)
                 {
                     PresenceAvatarRenderer.ViewCamera = _cameraTransform;
@@ -101,6 +110,7 @@ namespace CardShopCoop.Modules.Presence
             }
             else
             {
+                MarkLocalPlayerStateUnavailable();
                 _renderer.DestroyPreview();
             }
 
@@ -108,6 +118,24 @@ namespace CardShopCoop.Modules.Presence
         }
 
         internal bool TryGetLocalState(out PresenceStateMessage state)
+        {
+            var now = Time.unscaledTime;
+            if (!TryBuildLocalState(now, out state))
+            {
+                return false;
+            }
+
+            _lastStatePosition = state.Position;
+            _lastStateTime = now;
+            _hasLastStatePosition = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Builds the local sample without advancing the send-rate speed baseline. The public
+        /// state reads this every frame; only the network publisher may move the baseline.
+        /// </summary>
+        private bool TryBuildLocalState(float now, out PresenceStateMessage state)
         {
             ResolvePlayer();
             if (_playerTransform == null)
@@ -121,7 +149,6 @@ namespace CardShopCoop.Modules.Presence
             var yaw = camera != null ? camera.eulerAngles.y : _playerTransform.eulerAngles.y;
             var cameraPosition = camera != null ? camera.position : position;
             var cameraRotation = camera != null ? camera.rotation : Quaternion.Euler(0f, yaw, 0f);
-            var now = Time.unscaledTime;
             var speed = 0f;
             if (_hasLastStatePosition)
             {
@@ -131,9 +158,6 @@ namespace CardShopCoop.Modules.Presence
                 speed = Mathf.Clamp(delta.magnitude / elapsed, 0f, 6f);
             }
 
-            _lastStatePosition = position;
-            _lastStateTime = now;
-            _hasLastStatePosition = true;
             var crouching = _ipc != null && _ipc.IsCrouching();
             if (!_hasCrouchLogged || crouching != _lastCrouchLogged)
             {
@@ -142,17 +166,18 @@ namespace CardShopCoop.Modules.Presence
                 CoopPlugin.Log.LogInfo("presence crouch local=" + crouching);
             }
 
-            state = new PresenceStateMessage
-            {
-                Position = position,
-                Yaw = yaw,
-                CameraPosition = cameraPosition,
-                CameraRotation = cameraRotation,
-                Speed = speed,
-                // Crouch is the game's own stance flag; we only read it so the local player's
-                // movement, camera and collision behavior stay entirely vanilla.
-                Crouching = crouching,
-            };
+            // Reuse one message: the per-frame public read and the network publish both encode
+            // immediately, so no caller retains it. This keeps the per-frame state read free of
+            // steady garbage.
+            state = _localState;
+            state.Position = position;
+            state.Yaw = yaw;
+            state.CameraPosition = cameraPosition;
+            state.CameraRotation = cameraRotation;
+            state.Speed = speed;
+            // Crouch is the game's own stance flag; we only read it so the local player's
+            // movement, camera and collision behavior stay entirely vanilla.
+            state.Crouching = crouching;
             return IsFinite(state);
         }
 
@@ -179,51 +204,69 @@ namespace CardShopCoop.Modules.Presence
             hold = new PresenceHoldMessage
             {
                 Hold = kind,
-                HoldTypes = kind == 3 ? null : new List<int>(_holdTypes),
-                HoldCards = kind == 3 ? new List<CardData>(_holdCards) : null,
+                HoldTypes = kind == (byte)PlayerHoldState.Cards
+                    ? null : new List<int>(_holdTypes),
+                HoldCards = kind == (byte)PlayerHoldState.Cards
+                    ? new List<CardData>(_holdCards) : null,
             };
+            ApplyLocalHold(kind);
             return true;
         }
 
         private bool LocalHoldChanged(byte kind)
+            => HoldChanged(kind, _holdTypes, _holdCards, _lastHoldKind, _lastHoldTypes,
+                _lastHoldCards);
+
+        private static bool HoldChanged(byte kind, IReadOnlyList<int> types,
+            IReadOnlyList<CardData> cards, int lastKind, IReadOnlyList<int> lastTypes,
+            IReadOnlyList<CardData> lastCards)
         {
-            if (kind != _lastHoldKind)
+            if (kind != lastKind)
             {
                 return true;
             }
 
-            if (kind == 3)
+            return kind == (byte)PlayerHoldState.Cards
+                ? !SameCards(cards, lastCards)
+                : !SameInts(types, lastTypes);
+        }
+
+        private static bool SameInts(IReadOnlyList<int> a, IReadOnlyList<int> b)
+        {
+            var count = a?.Count ?? 0;
+            if (count != (b?.Count ?? 0))
             {
-                if (_holdCards.Count != _lastHoldCards.Count)
-                {
-                    return true;
-                }
-
-                for (var i = 0; i < _holdCards.Count; i++)
-                {
-                    if (!SameCard(_holdCards[i], _lastHoldCards[i]))
-                    {
-                        return true;
-                    }
-                }
-
                 return false;
             }
 
-            if (_holdTypes.Count != _lastHoldTypes.Count)
+            for (var i = 0; i < count; i++)
             {
-                return true;
-            }
-
-            for (var i = 0; i < _holdTypes.Count; i++)
-            {
-                if (_holdTypes[i] != _lastHoldTypes[i])
+                if (a[i] != b[i])
                 {
-                    return true;
+                    return false;
                 }
             }
 
-            return false;
+            return true;
+        }
+
+        private static bool SameCards(IReadOnlyList<CardData> a, IReadOnlyList<CardData> b)
+        {
+            var count = a?.Count ?? 0;
+            if (count != (b?.Count ?? 0))
+            {
+                return false;
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                if (!SameCard(a[i], b[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private void RememberLocalHold(byte kind)
@@ -242,15 +285,14 @@ namespace CardShopCoop.Modules.Presence
 
         private static bool SameCard(CardData a, CardData b)
         {
-            return a != null && b != null
-                && a.expansionType == b.expansionType
-                && a.monsterType == b.monsterType
-                && a.borderType == b.borderType
-                && a.isFoil == b.isFoil
-                && a.isDestiny == b.isDestiny
-                && a.isChampionCard == b.isChampionCard
-                && a.isNew == b.isNew
-                && a.cardGrade == b.cardGrade
+            if (a == null || b == null)
+            {
+                return a == b;
+            }
+
+            // The game owns card identity. IsSameCardDataType covers the collectible fields;
+            // isNew and gradedCardIndex are presentation fields it deliberately omits.
+            return a.IsSameCardDataType(b) && a.isNew == b.isNew
                 && a.gradedCardIndex == b.gradedCardIndex;
         }
 
@@ -260,19 +302,213 @@ namespace CardShopCoop.Modules.Presence
             return _playerTransform != null && IsFinite(position);
         }
 
-        internal void SetName(int id, string name) => _renderer.SetName(id, name);
+        /// <summary>The stable public state for a player, or null until it has a current sample.</summary>
+        internal PlayerState GetPlayerState(int playerId)
+        {
+            if (playerId < 0 || !_playerStates.TryGetValue(playerId, out var state)
+                || !state.IsAvailable)
+            {
+                return null;
+            }
 
-        internal void SetModel(int id, PresenceModelEntry model)
+            return state;
+        }
+
+        /// <summary>
+        /// Marks a player's state unavailable without discarding the one instance for that id, so
+        /// a rejoin in the same session reuses the same object instead of creating a second one.
+        /// </summary>
+        internal void RemovePlayerState(int playerId)
+        {
+            if (_playerStates.TryGetValue(playerId, out var state))
+            {
+                state.MarkUnavailable();
+            }
+        }
+
+        internal void ClearPlayerStates()
+        {
+            foreach (var state in _playerStates.Values)
+            {
+                state.MarkUnavailable();
+            }
+
+            _playerStates.Clear();
+        }
+
+        /// <summary>Rebuilds the latest state sample for a join baseline.</summary>
+        internal bool TryBuildLatestState(int playerId, out PresenceStateMessage message)
+        {
+            message = null;
+            if (!_playerStates.TryGetValue(playerId, out var state) || !state.IsAvailable)
+            {
+                return false;
+            }
+
+            message = new PresenceStateMessage
+            {
+                Position = state.Position,
+                Yaw = state.Yaw,
+                CameraPosition = state.CameraPosition,
+                CameraRotation = state.CameraRotation,
+                Speed = state.Speed,
+                Crouching = state.Crouching,
+            };
+            return true;
+        }
+
+        /// <summary>Rebuilds the latest hold sample for a join baseline.</summary>
+        internal bool TryBuildLatestHold(int playerId, out PresenceHoldMessage message)
+        {
+            message = null;
+            if (!_playerStates.TryGetValue(playerId, out var state) || !state.HasHold)
+            {
+                return false;
+            }
+
+            message = new PresenceHoldMessage
+            {
+                Hold = state.HoldByte,
+                HoldTypes = state.RawHoldTypes == null ? null : new List<int>(state.RawHoldTypes),
+                HoldCards = state.RawHoldCards == null ? null : new List<CardData>(state.RawHoldCards),
+            };
+            return true;
+        }
+
+        private static int LocalPlayerId => PresenceApi.LocalCanonicalId;
+
+        private PlayerState GetOrCreatePlayerState(int playerId)
+        {
+            if (!_playerStates.TryGetValue(playerId, out var state))
+            {
+                state = new PlayerState(playerId, playerId == LocalPlayerId);
+                _playerStates[playerId] = state;
+            }
+
+            return state;
+        }
+
+        private void UpdateLocalPlayerState()
+        {
+            var playerId = LocalPlayerId;
+            if (playerId < 0)
+            {
+                return;
+            }
+
+            if (!TryBuildLocalState(Time.unscaledTime, out var message))
+            {
+                MarkLocalPlayerStateUnavailable();
+                return;
+            }
+
+            var state = GetOrCreatePlayerState(playerId);
+            state.SetLocalState(message.Position, message.Yaw, message.CameraPosition,
+                message.CameraRotation, message.Speed, message.Crouching);
+            if (_localModelReady && _localModel != null)
+            {
+                state.SetModel(_localModel.Female, _localModel.ModelIndex,
+                    _localModel.CustomizationJson);
+            }
+        }
+
+        private void MarkLocalPlayerStateUnavailable()
+        {
+            var playerId = LocalPlayerId;
+            if (playerId >= 0 && _playerStates.TryGetValue(playerId, out var state))
+            {
+                state.HasState = false;
+            }
+        }
+
+        /// <summary>
+        /// Keeps the public hold live even when the network publisher is paused (joining, a
+        /// preload hold, or a client that cannot send yet). Change detection lives here rather
+        /// than in the public API, so the state object only copies when the hold really changed.
+        /// </summary>
+        private void RefreshLocalPlayerHold()
+        {
+            if (_playerTransform == null || _ipc == null)
+            {
+                return;
+            }
+
+            var playerId = LocalPlayerId;
+            if (playerId < 0)
+            {
+                return;
+            }
+
+            ApplyLocalHold(ComputeHoldState());
+        }
+
+        private void ApplyLocalHold(byte kind)
+        {
+            if (!_context.InGame())
+            {
+                return;
+            }
+
+            var playerId = LocalPlayerId;
+            if (playerId < 0)
+            {
+                return;
+            }
+
+            var state = GetOrCreatePlayerState(playerId);
+            if (state.HasHold && !HoldChanged(kind, _holdTypes, _holdCards, state.HoldByte,
+                state.RawHoldTypes, state.RawHoldCards))
+            {
+                return;
+            }
+
+            state.SetHold(kind, kind == (byte)PlayerHoldState.Cards ? null : _holdTypes,
+                kind == (byte)PlayerHoldState.Cards ? _holdCards : null);
+        }
+
+        private void OnModelChangedForState(PresenceModelEntry model)
+            => UpdateLocalPlayerModelState(model);
+
+        private void UpdateLocalPlayerModelState(PresenceModelEntry model)
+        {
+            if (model == null || !_context.InGame())
+            {
+                return;
+            }
+
+            var playerId = LocalPlayerId;
+            if (playerId >= 0)
+            {
+                GetOrCreatePlayerState(playerId).SetModel(model.Female, model.ModelIndex,
+                    model.CustomizationJson);
+            }
+        }
+
+        internal void SetName(int playerId, string name)
+            => _renderer.SetName(PresenceAvatarIds.ForPlayer(playerId), name);
+
+        internal void SetModel(int playerId, PresenceModelEntry model)
         {
             if (model == null)
             {
                 return;
             }
 
-            CoopPlugin.Log.LogInfo("appearance for avatar " + id + ": "
+            var avatarId = PresenceAvatarIds.ForPlayer(playerId);
+            GetOrCreatePlayerState(playerId).SetModel(model.Female, model.ModelIndex,
+                model.CustomizationJson);
+            CoopPlugin.Log.LogInfo("appearance for avatar " + avatarId + ": "
                 + (model.Female ? "female" : "male") + " " + model.ModelIndex
                 + " customization=" + (model.CustomizationJson?.Length ?? 0) + " bytes");
-            _renderer.SetModel(id, model.Female, model.ModelIndex, model.CustomizationJson);
+            _renderer.SetModel(avatarId, model.Female, model.ModelIndex, model.CustomizationJson);
+        }
+
+        internal void RemoveModel(int playerId)
+        {
+            if (_playerStates.TryGetValue(playerId, out var state))
+            {
+                state.ClearModel();
+            }
         }
 
         internal void ApplyAuthoritativeLocalModel(PresenceModelEntry model)
@@ -288,6 +524,7 @@ namespace CardShopCoop.Modules.Presence
             _lastCommittedModel = Clone(model);
             _appliedModelRoot = null;
             CensorLocalModelIfNeeded();
+            UpdateLocalPlayerModelState(_localModel);
         }
 
         internal void ApplyPredictionLocalModel(PresenceModelEntry model)
@@ -312,16 +549,22 @@ namespace CardShopCoop.Modules.Presence
             }
 
             QueueModelSave();
+            UpdateLocalPlayerModelState(_localModel);
         }
 
-        internal void ApplyState(int avatarId, PresenceStateMessage state)
+        internal void ApplyState(int playerId, PresenceStateMessage state)
         {
+            var avatarId = PresenceAvatarIds.ForPlayer(playerId);
+            GetOrCreatePlayerState(playerId).SetRemoteState(state.Position, state.Yaw,
+                state.CameraPosition, state.CameraRotation, state.Speed, state.Crouching);
             _renderer.UpdateState(avatarId, state.Position, state.Yaw,
                 state.CameraPosition, state.CameraRotation, state.Crouching);
         }
 
-        internal void ApplyHold(int avatarId, PresenceHoldMessage hold)
+        internal void ApplyHold(int playerId, PresenceHoldMessage hold)
         {
+            var avatarId = PresenceAvatarIds.ForPlayer(playerId);
+            GetOrCreatePlayerState(playerId).SetHold(hold.Hold, hold.HoldTypes, hold.HoldCards);
             _renderer.UpdateHold(avatarId, hold.Hold, hold.HoldTypes, hold.HoldCards);
         }
 
@@ -331,32 +574,19 @@ namespace CardShopCoop.Modules.Presence
         internal bool TryGetRemoteCarryAnchor(int holderConnectionId, out Transform anchor)
         {
             anchor = null;
-            var avatarId = MapHolderToAvatarId(holderConnectionId);
+            var avatarId = PresenceAvatarIds.ForPlayer(holderConnectionId);
             return avatarId != 0 && _renderer.TryGetCarryAnchor(avatarId, out anchor);
         }
 
-        private static int MapHolderToAvatarId(int holderConnectionId)
+        internal void ShowActivity(int playerId, int pack)
         {
-            // Host: avatars are keyed by the peer's connection id (0 is the host itself - no remote
-            // avatar to attach to). Client: the host is avatar 1 and other peers are relayed as
-            // 1000 + the host-space sender id.
-            if (PresenceHostBehaviour.Active != null)
-            {
-                return holderConnectionId;
-            }
-
-            return holderConnectionId == 0 ? 1 : 1000 + holderConnectionId;
+            var avatarId = PresenceAvatarIds.ForPlayer(playerId);
+            _renderer.ShowTag(avatarId, "opening a pack!", 3f);
+            _renderer.ShowPackOpen(avatarId, pack);
         }
 
-        internal void ShowEmote(int id) => _renderer.ShowEmote(id);
-
-        internal void ShowActivity(int id, int pack)
-        {
-            _renderer.ShowTag(id, "opening a pack!", 3f);
-            _renderer.ShowPackOpen(id, pack);
-        }
-
-        internal void Remove(int id) => _renderer.Remove(id);
+        internal void Remove(int playerId)
+            => _renderer.Remove(PresenceAvatarIds.ForPlayer(playerId));
 
         /// <summary>Client: the host connection is gone. Drop every remote avatar right away so
         /// nothing is left standing in the shop while the session teardown unwinds.</summary>
@@ -370,7 +600,7 @@ namespace CardShopCoop.Modules.Presence
         internal bool TryGetPeerCameraForHolder(int holderConnectionId, out Vector3 position,
             out Quaternion rotation)
         {
-            var avatarId = MapHolderToAvatarId(holderConnectionId);
+            var avatarId = PresenceAvatarIds.ForPlayer(holderConnectionId);
             if (avatarId != 0)
             {
                 return _renderer.TryGetPlacementCamera(avatarId, out position, out rotation);
@@ -386,7 +616,7 @@ namespace CardShopCoop.Modules.Presence
         internal bool TryGetLatestPeerCameraForHolder(int holderConnectionId, out Vector3 position,
             out Quaternion rotation)
         {
-            var avatarId = MapHolderToAvatarId(holderConnectionId);
+            var avatarId = PresenceAvatarIds.ForPlayer(holderConnectionId);
             if (avatarId != 0)
             {
                 return _renderer.TryGetPlacementCameraLatest(avatarId, out position, out rotation);
@@ -476,7 +706,12 @@ namespace CardShopCoop.Modules.Presence
             _modelGeneration++;
         }
 
-        internal PresenceModelEntry GetLocalModel() => Clone(EnsureLocalModel(buildEditor: false));
+        internal PresenceModelEntry GetLocalModel()
+        {
+            var model = Clone(EnsureLocalModel(buildEditor: false));
+            UpdateLocalPlayerModelState(model);
+            return model;
+        }
 
         internal bool CanUndo => _undo.Count > 0;
         internal bool CanRedo => _redo.Count > 0;
@@ -776,6 +1011,7 @@ namespace CardShopCoop.Modules.Presence
             }
 
             _renderer.Clear();
+            ClearPlayerStates();
             _undo.Clear();
             _redo.Clear();
             _localModel = null;
@@ -900,7 +1136,7 @@ namespace CardShopCoop.Modules.Presence
             _holdCards.Clear();
             if (_ipc == null)
             {
-                return 0;
+                return (byte)PlayerHoldState.None;
             }
 
             try
@@ -921,12 +1157,12 @@ namespace CardShopCoop.Modules.Presence
                         AppendActiveHeldItem();
                     }
 
-                    return 2;
+                    return (byte)PlayerHoldState.Items;
                 }
 
                 if (AppendActiveHeldItem())
                 {
-                    return 2;
+                    return (byte)PlayerHoldState.Items;
                 }
 
                 if (HoldingBoxField?.GetValue(_ipc) != null || HoldingItemBoxField?.GetValue(_ipc) != null)
@@ -934,11 +1170,13 @@ namespace CardShopCoop.Modules.Presence
                     var box = HoldingItemBoxField?.GetValue(_ipc);
                     if (box != null && ItemBoxTypeField?.GetValue(box) is EItemType itemType)
                     {
+                        // Box payload layout: [isBigBox flag, product type]. PlayerState reads the
+                        // same two slots when it derives IsHoldingBigBox and HeldItemTypes.
                         _holdTypes.Add(ItemBoxBigField?.GetValue(box) is bool big && big ? 1 : 0);
                         _holdTypes.Add((int)itemType);
                     }
 
-                    return 1;
+                    return (byte)PlayerHoldState.Box;
                 }
 
                 if (HoldCardsField?.GetValue(_ipc) is List<InteractableCard3d> cards && cards.Count > 0)
@@ -954,13 +1192,13 @@ namespace CardShopCoop.Modules.Presence
 
                     if (_holdCards.Count > 0)
                     {
-                        return 3;
+                        return (byte)PlayerHoldState.Cards;
                     }
                 }
 
                 if (ViewAlbumField?.GetValue(_ipc) is bool album && album)
                 {
-                    return 4;
+                    return (byte)PlayerHoldState.CardAlbum;
                 }
             }
             catch (Exception error)
@@ -968,7 +1206,7 @@ namespace CardShopCoop.Modules.Presence
                 CoopLog.Swallow(error);
             }
 
-            return 0;
+            return (byte)PlayerHoldState.None;
         }
 
         private bool AppendActiveHeldItem()

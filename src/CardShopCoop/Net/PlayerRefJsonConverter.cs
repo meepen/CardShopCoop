@@ -1,5 +1,6 @@
 using System;
 using CardShopCoop.Api;
+using CardShopCoop.Modules.Presence;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -56,11 +57,7 @@ namespace CardShopCoop.Net
             }
 
             var name = item["name"]?.Value<string>();
-            var isHost = id == 0;
-            var isSelf = isHost
-                ? CoopCore.Role == CoopRole.Host
-                : CoopCore.Role == CoopRole.Client && id == CoopCore.LocalConnectionId;
-            return new PlayerRef(id, name, isHost, isSelf);
+            return PresenceApi.GetOrCreateWirePlayerRef(id, name);
         }
     }
 }

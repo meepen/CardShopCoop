@@ -51,7 +51,7 @@ namespace CardShopCoop.Modules.Presence
             public bool Crouching;
             public PresenceCrouchAnimations.CrouchVisual Crouch;
             public TMPro.TMP_Text NameTag;
-            public TMPro.TMP_Text EmoteTag;
+            public TMPro.TMP_Text OverheadTag;
             public Transform CarryAnchor;  // chest-bone attach point for a real carried box
             public string Name = "Player";
             // Dictionary key this avatar was created under: 1 is the host on a client, 1000+id is a
@@ -90,7 +90,7 @@ namespace CardShopCoop.Modules.Presence
             public GameObject BinderProp;
             public Item PackProp;
             public float PackTimer;
-            public float EmoteTimer;
+            public float OverheadTagTimer;
             public bool EverPositioned;
             public bool HasState;
             public bool SpawnFailed;      // dressing threw; wait for a new appearance before retrying
@@ -1164,7 +1164,7 @@ namespace CardShopCoop.Modules.Presence
             // source on the joiner).
             // the sigs are built from the LOCAL-id list, so they describe what will
             // actually be rendered here rather than what the sender saw
-            if (holdState == 3 && holdCards != null && holdCards.Count > 0)
+            if (holdState == (byte)PlayerHoldState.Cards && holdCards != null && holdCards.Count > 0)
             {
                 var sb = new StringBuilder();
                 foreach (var c in holdCards)
@@ -1180,7 +1180,7 @@ namespace CardShopCoop.Modules.Presence
                 av.PendingCardSig = "";
             }
 
-            av.PendingItemSig = holdState == 2 && av.HoldTypes.Count > 0
+            av.PendingItemSig = holdState == (byte)PlayerHoldState.Items && av.HoldTypes.Count > 0
                 ? string.Join(",", av.HoldTypes) : "";
         }
 
@@ -1215,17 +1215,12 @@ namespace CardShopCoop.Modules.Presence
             return false;
         }
 
-        public void ShowEmote(int connId)
-        {
-            ShowTag(connId, "\\o/  hi!", 2.5f);
-        }
-
         public void ShowTag(int connId, string text, float seconds)
         {
-            if (_avatars.TryGetValue(connId, out var av) && av.EmoteTag != null)
+            if (_avatars.TryGetValue(connId, out var av) && av.OverheadTag != null)
             {
-                av.EmoteTag.text = text;
-                av.EmoteTimer = seconds;
+                av.OverheadTag.text = text;
+                av.OverheadTagTimer = seconds;
             }
         }
 
@@ -1821,7 +1816,7 @@ namespace CardShopCoop.Modules.Presence
                     }
                     if (av.HasHoldingBox)
                     {
-                        var holding = av.HoldState == 1;
+                        var holding = av.HoldState == (byte)PlayerHoldState.Box;
                         if (!av.HoldingBoxPoseSet || av.HoldingBoxPose != holding)
                         {
                             av.Crouch.SetBool(IsHoldingBoxHash, holding);
@@ -1924,7 +1919,7 @@ namespace CardShopCoop.Modules.Presence
                 }
 
                 // reading the collection binder
-                var wantBinder = av.HoldState == 4;
+                var wantBinder = av.HoldState == (byte)PlayerHoldState.CardAlbum;
                 if (wantBinder && av.BinderProp == null)
                 {
                     TrySpawnBinder(av);
@@ -1993,19 +1988,19 @@ namespace CardShopCoop.Modules.Presence
                             Quaternion.LookRotation(av.NameTag.transform.position - cam.position);
                     }
 
-                    if (av.EmoteTag != null)
+                    if (av.OverheadTag != null)
                     {
-                        av.EmoteTag.transform.rotation =
-                            Quaternion.LookRotation(av.EmoteTag.transform.position - cam.position);
+                        av.OverheadTag.transform.rotation =
+                            Quaternion.LookRotation(av.OverheadTag.transform.position - cam.position);
                     }
                 }
 
-                if (av.EmoteTimer > 0f)
+                if (av.OverheadTagTimer > 0f)
                 {
-                    av.EmoteTimer -= dt;
-                    if (av.EmoteTimer <= 0f && av.EmoteTag != null)
+                    av.OverheadTagTimer -= dt;
+                    if (av.OverheadTagTimer <= 0f && av.OverheadTag != null)
                     {
-                        av.EmoteTag.text = "";
+                        av.OverheadTag.text = "";
                     }
                 }
             }
@@ -2248,7 +2243,8 @@ namespace CardShopCoop.Modules.Presence
 
                 var heightFactor = GetCharacterHeightFactor(cust?.m_CharacterCustom);
                 av.NameTag = MakeTag(clone.transform, av.Name, 2.25f * heightFactor, Color.white);
-                av.EmoteTag = MakeTag(clone.transform, "", 2.55f * heightFactor, new Color(1f, 0.85f, 0.2f));
+                av.OverheadTag = MakeTag(clone.transform, "", 2.55f * heightFactor,
+                    new Color(1f, 0.85f, 0.2f));
                 // key= names which dictionary slot this body belongs to (1 = host on a client,
                 // 1000+id = a remote peer), so a phantom avatar for the local player is unambiguous.
                 // active/renderers/animator say whether the spawned body is actually a visible,
