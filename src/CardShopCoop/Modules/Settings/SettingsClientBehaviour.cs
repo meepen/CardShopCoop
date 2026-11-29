@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using CardShopCoop.Api;
 using CardShopCoop.Attributes;
 using CardShopCoop.Net;
 using CardShopCoop.Net.Connection;
 using CardShopCoop.Runtime;
 using HarmonyLib;
+using UnityEngine;
 using UnityEngine.SceneManagement;
 using CoopBehaviour = CardShopCoop.Runtime.CoopBehaviour;
 
@@ -29,6 +31,10 @@ namespace CardShopCoop.Modules.Settings
         private bool _shutdown;
         private bool _initialized;
         private bool _joined;
+        private bool _hostCurrencyKnown;
+        private bool _currencyCaptured;
+        private EMoneyCurrencyType _hostCurrency;
+        private EMoneyCurrencyType _originalCurrency;
 
         private void OnEnable()
         {
@@ -48,13 +54,39 @@ namespace CardShopCoop.Modules.Settings
                 Patch(typeof(TableNumberPatch));
                 Patch(typeof(CashierInitPatch));
                 Patch(typeof(TableInitPatch));
+                Patch(typeof(CurrencyLockOnSettingsOpenPatch));
+                Patch(typeof(CurrencyAfterSettingsPatch));
+                var dropdownType = AccessTools.TypeByName("UniversalSettings.SettingsComponentDropdown");
+                if (dropdownType == null)
+                {
+                    CoopPlugin.Log.LogWarning("Settings client: currency dropdown type was not "
+                        + "found; the currency control cannot be locked while connected.");
+                }
+                else
+                {
+                    TryPatch(dropdownType, "OnValueChanged",
+                        prefix: new HarmonyMethod(typeof(SettingsClientBehaviour),
+                            nameof(CurrencyValueChangedPrefix)),
+                        args: new[] { typeof(int) });
+                }
+
+                var runnerType = AccessTools.TypeByName("UniversalSettingsRunner");
+                if (runnerType != null)
+                {
+                    TryPatch(runnerType, "SetCustomInteger",
+                        prefix: new HarmonyMethod(typeof(SettingsClientBehaviour),
+                            nameof(CurrencyRunnerSetPrefix)),
+                        args: new[] { typeof(int), typeof(int) });
+                }
                 CEventManager.AddListener<CEventPlayer_GameDataFinishLoaded>(OnGameDataFinishLoaded);
+                CEventManager.AddListener<CEventPlayer_OnSettingUpdated>(OnSettingsUpdated);
                 SceneManager.sceneLoaded += OnSceneLoaded;
             }
             catch (Exception error)
             {
                 CoopPlugin.Log.LogError("Settings client initialization failed: " + error);
                 CEventManager.RemoveListener<CEventPlayer_GameDataFinishLoaded>(OnGameDataFinishLoaded);
+                CEventManager.RemoveListener<CEventPlayer_OnSettingUpdated>(OnSettingsUpdated);
                 SceneManager.sceneLoaded -= OnSceneLoaded;
 
                 if (ReferenceEquals(_active, this))
@@ -78,6 +110,11 @@ namespace CardShopCoop.Modules.Settings
         private void OnGameDataFinishLoaded(CEventPlayer_GameDataFinishLoaded _)
             => TryApplyPendingState();
 
+        /// <summary>The settings screen applied its runner values. Re-assert the host currency if
+        /// the player applied another setting while connected.</summary>
+        private void OnSettingsUpdated(CEventPlayer_OnSettingUpdated _)
+            => TryApplyForcedCurrency();
+
         private void TryApplyPendingState()
         {
             if (_shutdown || !RuntimeContext.InGame()
@@ -85,6 +122,8 @@ namespace CardShopCoop.Modules.Settings
             {
                 return;
             }
+
+            TryApplyForcedCurrency();
 
             if (_pendingFullState != null)
             {
@@ -180,6 +219,7 @@ namespace CardShopCoop.Modules.Settings
             }
 
             ClearPendingStates();
+            RestoreCurrency();
         }
 
         private bool ApplyState(SettingsStateMessage message)
@@ -196,6 +236,7 @@ namespace CardShopCoop.Modules.Settings
                 CPlayerData.m_PendingGameEventFormat = (EGameEventFormat)message.PendingGameEventFormat;
                 CPlayerData.m_GameEventExpansionType = message.GameEventExpansion;
                 CPlayerData.m_PendingGameEventExpansionType = message.PendingGameEventExpansion;
+                ApplyCurrency(message.CurrencyType);
 
                 ApplyFees(message.GameEventPrices, message.GameEventPrices.Count);
                 ApplyCashiers(message.CashierFlags, message.Cashiers, message.CashierFlags.Count);
@@ -212,7 +253,7 @@ namespace CardShopCoop.Modules.Settings
         /// <summary>Applies one partial mutation. Returns false when the keyed element is not
         /// materialized locally yet so the caller can retry from the object's init hook instead
         /// of applying against a shorter list.</summary>
-        private static bool ApplyPartial(SettingsStateMessage message)
+        private bool ApplyPartial(SettingsStateMessage message)
         {
             if (message.Index == 4)
             {
@@ -256,6 +297,10 @@ namespace CardShopCoop.Modules.Settings
                     ApplyTable(message.Table, message.TableNumbers[0]);
                 }
             }
+            else if (message.Index == 8)
+            {
+                ApplyCurrency(message.CurrencyType);
+            }
             else
             {
                 throw new ArgumentOutOfRangeException(nameof(message.Index), message.Index,
@@ -284,6 +329,202 @@ namespace CardShopCoop.Modules.Settings
         {
             _pendingStates.Clear();
             _pendingFullState = null;
+        }
+
+        private void ApplyCurrency(int value)
+        {
+            if (value < 0 || value > (int)EMoneyCurrencyType.MYR)
+            {
+                return;
+            }
+
+            _hostCurrency = (EMoneyCurrencyType)value;
+            _hostCurrencyKnown = true;
+            SetCurrencyDropdownInteractable(false);
+            TryApplyForcedCurrency();
+        }
+
+        /// <summary>Uses the host's currency for the rest of the session. The player's saved
+        /// choice is never written; it is restored when the host connection ends.</summary>
+        private void TryApplyForcedCurrency()
+        {
+            if (_shutdown || !_hostCurrencyKnown)
+            {
+                return;
+            }
+
+            var manager = SettingsInterop.FindGameManager();
+            if (manager == null)
+            {
+                return;
+            }
+
+            if (!_currencyCaptured)
+            {
+                _originalCurrency = manager.m_CurrencyType;
+                _currencyCaptured = true;
+            }
+
+            if (manager.m_CurrencyType == _hostCurrency)
+            {
+                return;
+            }
+
+            manager.m_CurrencyType = _hostCurrency;
+            CEventManager.QueueEvent(new CEventPlayer_OnMoneyCurrencyUpdated());
+            CoopPlugin.Log.LogInfo("Settings client: using the host currency ("
+                + _hostCurrency + ") for this session.");
+        }
+
+        /// <summary>Restores the player's saved currency. Reads the settings runner rather than
+        /// the captured value so a currency change made while connected is still honoured.</summary>
+        private void RestoreCurrency()
+        {
+            if (!_currencyCaptured)
+            {
+                _hostCurrencyKnown = false;
+                return;
+            }
+
+            var manager = SettingsInterop.FindGameManager();
+            if (manager != null)
+            {
+                var saved = SavedCurrency();
+                var target = saved >= 0 && saved <= (int)EMoneyCurrencyType.MYR
+                    ? (EMoneyCurrencyType)saved : _originalCurrency;
+                if (manager.m_CurrencyType != target)
+                {
+                    manager.m_CurrencyType = target;
+                    CEventManager.QueueEvent(new CEventPlayer_OnMoneyCurrencyUpdated());
+                }
+            }
+
+            _currencyCaptured = false;
+            _hostCurrencyKnown = false;
+            SetCurrencyDropdownInteractable(true);
+        }
+
+        /// <summary>Rejects a currency dropdown change while the host currency is enforced. The
+        /// interactive control is usually disabled too, but this also covers programmatic changes
+        /// and a screen that was materialized before the host currency arrived.</summary>
+        private static bool CurrencyValueChangedPrefix(object __instance)
+        {
+            var active = _active;
+            if (active == null || !active._hostCurrencyKnown)
+            {
+                return true;
+            }
+
+            return !IsCurrencyController(__instance);
+        }
+
+        /// <summary>Blocks the settings runner's own write path too, so a mod or a secondary
+        /// settings button cannot change the currency behind the dropdown lock.</summary>
+        private static bool CurrencyRunnerSetPrefix(int id)
+        {
+            var active = _active;
+            return active == null || !active._hostCurrencyKnown || id != 5;
+        }
+
+        private static bool IsCurrencyController(object instance)
+        {
+            var type = instance?.GetType();
+            if (type == null || type.FullName != "UniversalSettings.CustomIntegerController")
+            {
+                return false;
+            }
+
+            var id = AccessTools.Field(type, "customIntegerId");
+            return id != null && Convert.ToInt32(id.GetValue(instance)) == 5;
+        }
+
+        /// <summary>Disables or re-enables the currency dropdown without changing the saved
+        /// setting. The dropdown belongs to UniversalSettings; the engine object is found by its
+        /// component type and custom-integer id. This runs only on a currency transition or when
+        /// the settings screen opens/closes - never per frame or per settings delta.</summary>
+        private static void SetCurrencyDropdownInteractable(bool interactable)
+        {
+            var type = AccessTools.TypeByName("UniversalSettings.CustomIntegerController");
+            if (type == null)
+            {
+                return;
+            }
+
+            var id = AccessTools.Field(type, "customIntegerId");
+            var baseType = type.BaseType;
+            var tmp = baseType == null ? null : AccessTools.Field(baseType, "tmpDropdown");
+            var legacy = baseType == null ? null : AccessTools.Field(baseType, "legacyDropdown");
+            foreach (var component in UnityEngine.Object.FindObjectsByType(type,
+                FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (component == null || id == null
+                    || Convert.ToInt32(id.GetValue(component)) != 5)
+                {
+                    continue;
+                }
+
+                SetDropdownInteractable(tmp?.GetValue(component), interactable);
+                SetDropdownInteractable(legacy?.GetValue(component), interactable);
+            }
+        }
+
+        private static void SetDropdownInteractable(object dropdown, bool interactable)
+        {
+            dropdown?.GetType().GetProperty("interactable")?.SetValue(dropdown, interactable);
+        }
+
+        private static int SavedCurrency()
+        {
+            try
+            {
+                var type = AccessTools.TypeByName("UniversalSettingsRunner");
+                var instance = type?.GetProperty("Instance",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    ?.GetValue(null);
+                var getter = type?.GetMethod("GetCustomInteger", new[] { typeof(int) });
+                return getter != null && instance != null
+                    ? Convert.ToInt32(getter.Invoke(instance, new object[] { 5 })) : -1;
+            }
+            catch (Exception error)
+            {
+                CoopPlugin.Log.LogDebug("Settings client: saved currency read failed: "
+                    + error.Message);
+                return -1;
+            }
+        }
+
+        [HarmonyPatch(typeof(SettingScreen), "OpenScreen")]
+        private static class CurrencyLockOnSettingsOpenPatch
+        {
+            [HarmonyPostfix]
+            private static void Postfix()
+            {
+                var active = _active;
+                if (active != null && active._hostCurrencyKnown)
+                {
+                    SetCurrencyDropdownInteractable(false);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(SettingScreen), "CloseScreen")]
+        private static class CurrencyAfterSettingsPatch
+        {
+            [HarmonyPostfix]
+            private static void Postfix()
+            {
+                var active = _active;
+                if (active == null)
+                {
+                    return;
+                }
+
+                active.TryApplyForcedCurrency();
+                if (active._hostCurrencyKnown)
+                {
+                    SetCurrencyDropdownInteractable(false);
+                }
+            }
         }
 
         /// <summary>Applies one counter's flags to the live counter the host named. A null object
@@ -546,6 +787,7 @@ namespace CardShopCoop.Modules.Settings
 
             _shutdown = true;
             CEventManager.RemoveListener<CEventPlayer_GameDataFinishLoaded>(OnGameDataFinishLoaded);
+            CEventManager.RemoveListener<CEventPlayer_OnSettingUpdated>(OnSettingsUpdated);
             SceneManager.sceneLoaded -= OnSceneLoaded;
             if (ReferenceEquals(_active, this))
             {
@@ -553,6 +795,7 @@ namespace CardShopCoop.Modules.Settings
             }
 
             ClearPendingStates();
+            RestoreCurrency();
             _joined = false;
             _applyingRemote = false;
         }

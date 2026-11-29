@@ -52,10 +52,12 @@ namespace CardShopCoop.Modules.Settings
                 Patch(typeof(CashierTradePatch));
                 Patch(typeof(TableNumberPatch));
                 Patch(typeof(DelayGoNextDayPatch));
+                CEventManager.AddListener<CEventPlayer_OnMoneyCurrencyUpdated>(OnCurrencyUpdated);
             }
             catch (Exception error)
             {
                 CoopPlugin.Log.LogError("Settings host initialization failed: " + error);
+                CEventManager.RemoveListener<CEventPlayer_OnMoneyCurrencyUpdated>(OnCurrencyUpdated);
 
                 if (ReferenceEquals(_active, this))
                 {
@@ -352,6 +354,36 @@ namespace CardShopCoop.Modules.Settings
             Context.Broadcast(message);
         }
 
+        /// <summary>The host's display currency changed. Clients follow it for the session so
+        /// every register uses the same denomination list and values.</summary>
+        private static void OnCurrencyUpdated(CEventPlayer_OnMoneyCurrencyUpdated _)
+        {
+            var active = _active;
+            if (active == null || active._shutdown || _applyingRemote)
+            {
+                return;
+            }
+
+            var state = BuildCurrencyState();
+            if (state != null)
+            {
+                CoopPlugin.Log.LogInfo("Settings host: currency changed to "
+                    + (EMoneyCurrencyType)state.CurrencyType + "; broadcasting it.");
+            }
+            active.Broadcast(state);
+        }
+
+        private static SettingsStateMessage BuildCurrencyState()
+        {
+            var manager = SettingsInterop.FindGameManager();
+            return manager == null ? null : new SettingsStateMessage
+            {
+                Full = false,
+                Index = 8,
+                CurrencyType = (int)manager.m_CurrencyType,
+            };
+        }
+
         private static SettingsStateMessage BuildGameEventState()
         {
             return new SettingsStateMessage
@@ -403,6 +435,8 @@ namespace CardShopCoop.Modules.Settings
                     MaxWireListCount),
                 TableCount = Math.Min(SettingsInterop.FindShelfManager()?.m_PlayTableList?.Count ?? 0,
                     MaxWireListCount),
+                CurrencyType = SettingsInterop.FindGameManager() is { } gameManager
+                    ? (int)gameManager.m_CurrencyType : -1,
             };
 
             var fees = CPlayerData.m_SetGameEventPriceList;
@@ -455,6 +489,7 @@ namespace CardShopCoop.Modules.Settings
             }
 
             _shutdown = true;
+            CEventManager.RemoveListener<CEventPlayer_OnMoneyCurrencyUpdated>(OnCurrencyUpdated);
             if (ReferenceEquals(_active, this))
             {
                 _active = null;

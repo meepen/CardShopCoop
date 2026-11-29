@@ -67,6 +67,10 @@ namespace CardShopCoop.Modules.Settings
         public InteractablePlayTable Table;
         public int GameEventFormat;
         public int PendingGameEventFormat;
+        // The host's display currency. -1 means this message does not change it; full states and
+        // the Index=8 partial carry the host's current value. The client applies it only in
+        // memory and restores the player's own saved choice when the session ends.
+        public int CurrencyType = -1;
         public ECardExpansionType GameEventExpansion;
         public ECardExpansionType PendingGameEventExpansion;
         // -1 preserves compatibility with older payloads that implied the length from the

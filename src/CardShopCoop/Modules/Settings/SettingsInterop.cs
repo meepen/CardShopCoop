@@ -10,6 +10,15 @@ namespace CardShopCoop.Modules.Settings
         internal static ShelfManager FindShelfManager()
             => SceneRef<ShelfManager>.Get();
 
+        /// <summary>The game manager, preferring the scene-ref cache over the static assigned in
+        /// Awake. Never calls <c>CSingleton&lt;T&gt;.Instance</c>, which fabricates an empty
+        /// manager when the real one is not resolvable.</summary>
+        internal static CGameManager FindGameManager()
+        {
+            var manager = SceneRef<CGameManager>.Get();
+            return manager != null ? manager : CGameManager.m_Instance;
+        }
+
         internal static bool IsSceneReady
         {
             get
