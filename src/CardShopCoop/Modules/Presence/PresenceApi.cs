@@ -381,6 +381,10 @@ namespace CardShopCoop.Modules.Presence
 
         public static void ApplyLocalPreset(string presetName) => PresenceService.Active?.ApplyPreset(presetName);
 
+        public static bool SetLocalHair(int slot, string name)
+            => PresenceService.Active?.SetHair(slot, name) == true;
+        public static bool SetLocalApparel(int slot, string name, int material)
+            => PresenceService.Active?.SetApparel(slot, name, material) == true;
         public static void ClearLocalHair(int slot) => PresenceService.Active?.ClearHair(slot);
         public static void ClearLocalApparel(int slot) => PresenceService.Active?.ClearApparel(slot);
         public static void SetLocalHairColor(int slot, Color color)

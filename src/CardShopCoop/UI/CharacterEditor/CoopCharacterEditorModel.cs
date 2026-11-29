@@ -474,24 +474,7 @@ namespace CardShopCoop.UI
 
         internal static int MaterialCount(CC.CharacterCustomization customization, int slot,
             string apparelName)
-        {
-            var table = customization?.ApparelTables != null && slot >= 0
-                && slot < customization.ApparelTables.Count
-                ? customization.ApparelTables[slot] : null;
-            if (table?.Items == null || string.IsNullOrEmpty(apparelName))
-            {
-                return 0;
-            }
-
-            for (var i = 0; i < table.Items.Count; i++)
-            {
-                if (table.Items[i].Name == apparelName)
-                {
-                    return table.Items[i].Materials?.Count ?? 0;
-                }
-            }
-            return 0;
-        }
+            => PresenceLocalEditorApi.ApparelMaterialCount(customization, slot, apparelName);
 
         internal static string HairLabel(CC.CharacterCustomization customization, int slot)
         {

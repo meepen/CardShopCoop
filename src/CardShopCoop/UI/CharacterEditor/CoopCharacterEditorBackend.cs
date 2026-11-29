@@ -187,8 +187,7 @@ namespace CardShopCoop.UI
                 return;
             }
 
-            customization.setHairByName(name, slot);
-            PresenceApi.CommitLocalCustomization();
+            PresenceApi.SetLocalHair(slot, name);
         }
 
         public void SetHairColor(int slot, Color color)
@@ -208,10 +207,7 @@ namespace CardShopCoop.UI
                 return;
             }
 
-            var materialCount = CoopCharacterEditorModel.MaterialCount(customization, slot, name);
-            var safeMaterial = materialCount > 0 ? Mathf.Clamp(material, 0, materialCount - 1) : 0;
-            customization.setApparelByName(name, slot, safeMaterial);
-            PresenceApi.CommitLocalCustomization();
+            PresenceApi.SetLocalApparel(slot, name, material);
         }
 
         public void SetApparelTint(int slot, Color color)
@@ -457,6 +453,11 @@ namespace CardShopCoop.UI
                 return;
             }
 
+            if (slot < 0 || slot >= PresenceLocalEditorApi.DressableHairSlots(_preview.Customization))
+            {
+                return;
+            }
+
             RecordChange();
             if (CoopCharacterEditorModel.IsNoneName(name))
             {
@@ -464,7 +465,7 @@ namespace CardShopCoop.UI
             }
             else
             {
-                _preview.Customization.setHairByName(name, slot);
+                PresenceLocalEditorApi.SetHair(_preview.Customization, slot, name);
             }
             _preview.RefreshLayers();
             Commit();
@@ -491,6 +492,12 @@ namespace CardShopCoop.UI
                 return;
             }
 
+            if (slot < 0
+                || slot >= PresenceLocalEditorApi.DressableApparelSlots(_preview.Customization))
+            {
+                return;
+            }
+
             RecordChange();
             if (CoopCharacterEditorModel.IsNudeApparelName(name))
             {
@@ -498,11 +505,7 @@ namespace CardShopCoop.UI
             }
             else
             {
-                var materialCount = CoopCharacterEditorModel.MaterialCount(
-                    _preview.Customization, slot, name);
-                var safeMaterial = materialCount > 0
-                    ? Mathf.Clamp(material, 0, materialCount - 1) : 0;
-                _preview.Customization.setApparelByName(name, slot, safeMaterial);
+                PresenceLocalEditorApi.SetApparel(_preview.Customization, slot, name, material);
             }
             _preview.RefreshLayers();
             Commit();

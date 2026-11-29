@@ -921,6 +921,28 @@ namespace CardShopCoop.Modules.Presence
             return true;
         }
 
+        internal bool SetHair(int slot, string name)
+        {
+            if (!_renderer.SetHair(GetLocalCustomization(), slot, name))
+            {
+                return false;
+            }
+
+            CommitCustomization();
+            return true;
+        }
+
+        internal bool SetApparel(int slot, string name, int material)
+        {
+            if (!_renderer.SetApparel(GetLocalCustomization(), slot, name, material))
+            {
+                return false;
+            }
+
+            CommitCustomization();
+            return true;
+        }
+
         internal bool ClearHair(int slot)
         {
             if (!_renderer.ClearHair(GetLocalCustomization(), slot))

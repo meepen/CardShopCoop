@@ -70,8 +70,13 @@ namespace CardShopCoop.Modules.Register
     [NetworkMessage]
     public sealed class RegisterChangeIntent : RegisterIntent
     {
+        /// <summary>The denomination's position in the counter's prefab-baked
+        /// <c>m_InteractableCounterMoneyChangeList</c>, not <c>m_Index</c>. The index repeats
+        /// across the bill/coin groups, so a currency can carry two different values at the same
+        /// index (a 100-yen and a 500-yen coin); the list position is unique, never reordered at
+        /// runtime, and identical in both live builds. The host applies its own object at that
+        /// position, which also keeps each PC's currency value authoritative.</summary>
         public int Slot;
-        public bool IsCoin;
         public bool TakeBack;
     }
 

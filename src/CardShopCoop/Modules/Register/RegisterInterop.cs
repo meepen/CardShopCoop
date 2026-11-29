@@ -124,28 +124,40 @@ namespace CardShopCoop.Modules.Register
         internal static bool IsFinite(double value)
             => !double.IsNaN(value) && !double.IsInfinity(value);
 
+        /// <summary>Resolves the denomination by its position in the counter's prefab-baked
+        /// <c>m_InteractableCounterMoneyChangeList</c>. This is the only unique, currency-neutral
+        /// identity: <c>m_Index</c> repeats across the bill and coin groups (and the
+        /// coin-or-bill object), so a currency can have two different values at the same
+        /// <c>(m_Index, m_IsCoin)</c> - for example a 100-yen and a 500-yen coin. Both live
+        /// builds bake the same ten-entry order (the five bill-capable entries first, then the
+        /// five fixed coins), and the list is never reordered at runtime.</summary>
         internal static InteractableCounterMoneyChange FindChange(
-            InteractableCashierCounter counter, int slot, bool isCoin)
+            InteractableCashierCounter counter, int slot)
         {
             var list = counter?.m_InteractableCounterMoneyChangeList;
-            if (list == null || slot < 0)
+            return list != null && slot >= 0 && slot < list.Count ? list[slot] : null;
+        }
+
+        /// <summary>Position of a live change object in its counter's baked list, or -1 when the
+        /// object is not part of this counter. Sent over the wire instead of <c>m_Index</c>.</summary>
+        internal static int ChangeSlot(InteractableCashierCounter counter,
+            InteractableCounterMoneyChange change)
+        {
+            var list = counter?.m_InteractableCounterMoneyChangeList;
+            if (list == null || change == null)
             {
-                return null;
+                return -1;
             }
 
-            // m_Index is the denomination's explicit, prefab-baked index, so it identifies the
-            // change object on its own. The old value-epsilon comparison could match a different
-            // denomination whose rounded value coincided (and crossed a currency-rate change).
             for (var i = 0; i < list.Count; i++)
             {
-                var candidate = list[i];
-                if (candidate != null && candidate.m_Index == slot && candidate.m_IsCoin == isCoin)
+                if (ReferenceEquals(list[i], change))
                 {
-                    return candidate;
+                    return i;
                 }
             }
 
-            return null;
+            return -1;
         }
 
         /// <summary>The counter a customer is currently being served at, by the customer's own

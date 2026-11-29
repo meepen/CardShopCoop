@@ -49,6 +49,17 @@ namespace CardShopCoop.Modules.Presence
         internal static bool ClearApparel(CC.CharacterCustomization customization, int slot)
             => Appearance.ClearApparel(customization, slot);
 
+        internal static bool SetHair(CC.CharacterCustomization customization, int slot,
+            string name) => Appearance.SetHair(customization, slot, name);
+
+        internal static bool SetApparel(CC.CharacterCustomization customization, int slot,
+            string name, int material)
+            => Appearance.SetApparel(customization, slot, name, material);
+
+        internal static int ApparelMaterialCount(CC.CharacterCustomization customization, int slot,
+            string name)
+            => PresenceAvatarRenderer.ApparelMaterialCount(customization, slot, name);
+
         internal static bool SetHairColor(CC.CharacterCustomization customization, int slot,
             UnityEngine.Color color)
             => Appearance.SetHairColor(customization, slot, color);

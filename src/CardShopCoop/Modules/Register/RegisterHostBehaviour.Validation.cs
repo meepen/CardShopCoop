@@ -145,7 +145,7 @@ namespace CardShopCoop.Modules.Register
 
             if (counter.m_CashierCounterState != ECashierCounterState.GivingChange
                 || RegisterInterop.IsUsingCard(counter)
-                || RegisterInterop.FindChange(counter, message.Slot, message.IsCoin) == null)
+                || RegisterInterop.FindChange(counter, message.Slot) == null)
             {
                 return IntentValidation.Deny("that denomination is not at this register");
             }

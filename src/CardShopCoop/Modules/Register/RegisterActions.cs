@@ -133,10 +133,9 @@ namespace CardShopCoop.Modules.Register
             return RegisterInterop.Total(counter) <= 0.0001d;
         }
 
-        internal static void Change(InteractableCashierCounter counter, int slot, bool isCoin,
-            bool takeBack)
+        internal static void Change(InteractableCashierCounter counter, int slot, bool takeBack)
         {
-            var change = RegisterInterop.FindChange(counter, slot, isCoin);
+            var change = RegisterInterop.FindChange(counter, slot);
             if (change == null)
             {
                 return;

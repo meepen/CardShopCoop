@@ -12,16 +12,16 @@ only apply here.
 ## Installs
 
 - **Real game install** (`GamePath`): `Z:\SteamLibrary\steamapps\common\TCG Card Shop Simulator`
-  — the Steam **public** branch (buildid `26320596`), currently game `1.06` on Unity
+  — the Steam **public** branch (buildid `26358084`), currently game `1.07` on Unity
   `6000.0.66f2` (Unity 6, record backend). `Directory.Build.user.props` pins `GamePath` to it, so a
   plain `-p:Deploy=true` build deploys here and nowhere else. This is the default Deploy target.
 - **Game Pass install**: `Z:\XboxApps\TCG Card Shop Simulator\Content`
-  — the Xbox / Game Pass (GDK, packaged MSIX) copy, game `1.04` on Unity `6000.0.66f2` (the same
+  — the Xbox / Game Pass (GDK, packaged MSIX) copy, game `1.06` on Unity `6000.0.66f2` (the same
   Unity 6 codebase plus the Xbox `GA.Gamecore*` types). `Z:\XboxApps` is this drive's Xbox game
-  root (see `Z:\.GamingRoot`); the installed
-  package `OPNEONGAMES.TCGCardShopSimulator_1.1.4.0_x64__19j6by82ahhzr` is junctioned to `Content`
-  from `C:\Program Files\WindowsApps\...`, so writing under `Content` writes the live install. The
-  package is full-trust and unvirtualized (`runFullTrust`, `unvirtualizedResources`,
+  root (see `Z:\.GamingRoot`); the installed package is
+  `OPNEONGAMES.TCGCardShopSimulator_1.1.8.0_x64__19j6by82ahhzr`, and the game content this build
+  deploys to lives under `Content`. The package is full-trust and unvirtualized
+  (`runFullTrust`, `unvirtualizedResources`,
   `FileSystemWriteVirtualization=disabled`), so it takes the same Doorstop + BepInEx layout as the
   Steam install. It is **not the default build target**; deploy to it explicitly with
   `-p:DeployPath` (see below). It holds a hand-synced mirror of the Steam install's mod set
@@ -80,11 +80,11 @@ only apply here.
 
 ## Test setup
 
-- The live test pair is a **single-build** one: host & client = `1.06` on the Steam install.
-- The Game Pass install is a second, **different-build** copy (`1.04` / Unity 6). It is modded
-  identically to the Steam install, but the two builds differ in content/enum values and have
-  diverged further since (1.05 and 1.06 shipped only on Steam), so a cross-build join is normally
-  refused even with `AllowCrossBuildJoin` on; it is not part of the `1.06` test pair.
+- The live test pair is a **single-build** one: host & client = `1.07` on the Steam install.
+- The Game Pass install is a second, **different-build** copy (`1.06` / Unity 6). It is modded
+  identically to the Steam install, but the two builds differ in content/enum values and platform
+  code, so a cross-build join is normally refused even with `AllowCrossBuildJoin` on; it is not
+  part of the `1.07` test pair.
 
 ## Decompiled baselines on this machine
 
@@ -103,18 +103,20 @@ machine. Present here:
 | `decompiled\1.01`, `decompiled\1.02` | historical public 2021.3 builds (no longer supported) |
 | `decompiled\1.03` | public 1.03 build (Steam buildid `26249007`), Unity 6000.0.66f2, record backend — no longer installed |
 | `decompiled\1.04` | public 1.04 build (Steam buildid `26274531`), decompiled 10/29 |
-| `decompiled\1.05` | public 1.05 build (Steam buildid `26302800`), decompiled 10/29 — the previous baseline |
-| `decompiled\1.06` | **the installed Steam 1.06 build** (Steam buildid `26320596`), decompiled 10/30; adds the mouse-vs-gamepad camera priority and the price-tag amount/half-size fixes over 1.05 |
-| `decompiled\1.04-gamepass` | **the installed Xbox / Game Pass 1.04 build**, same 1.00 lineage plus `GA\Gamecore*` |
+| `decompiled\1.05` | public 1.05 build (Steam buildid `26302800`), decompiled 10/29 |
+| `decompiled\1.06` | public 1.06 build (Steam buildid `26320596`), decompiled 10/30 — no longer installed; diff against 1.07 |
+| `decompiled\1.07` | **the installed Steam 1.07 build** (Steam buildid `26358084`), decompiled 11/3; only `InteractablePriceTag`, `ShelfCompartment`, `ShelfManager`, `UI_BarcodeScannerScreen` and `UI_PriceTag` changed from 1.06 |
+| `decompiled\1.04-gamepass` | historical Game Pass 1.04 build, same 1.00 lineage plus `GA\Gamecore*` |
+| `decompiled\1.06-gamepass` | **the installed Xbox / Game Pass 1.06 build** (package `1.1.8.0`), decompiled 11/29; 49 files differ from Steam 1.06, including the `GA\Gamecore*` layer, `SharedMaterials`/`CharacterCustomization`, Xbox saves/UI, and core files (`CGameManager`, `InputManager`, `Item`, `Worker`, `PlayTableGame`) |
 | `decompiled\EnhancedPrefabLoader`, `decompiled\PhoneOverhaul` | third-party mod sources kept for reference |
 | `decompiled-grading\` | Grading Overhaul reference output |
 
 The two builds the plugin must support, and which of the above maps to each:
-- public/default (game `1.06`, Unity 6000.0.66f2, record backend) → `decompiled\1.06`
-- Xbox / Game Pass (game `1.04`, Unity 6000.0.66f2, record backend) → `decompiled\1.04-gamepass`
+- public/default (game `1.07`, Unity 6000.0.66f2, record backend) → `decompiled\1.07`
+- Xbox / Game Pass (game `1.06`, Unity 6000.0.66f2, record backend) → `decompiled\1.06-gamepass`
 
-The installed Steam build is `1.06` (Steam buildid `26320596`), decompiled at `decompiled\1.06`.
-The installed Game Pass build is `1.04`, decompiled at `decompiled\1.04-gamepass`. Both are Unity 6
+The installed Steam build is `1.07` (Steam buildid `26358084`), decompiled at `decompiled\1.07`.
+The installed Game Pass build is `1.06`, decompiled at `decompiled\1.06-gamepass`. Both are Unity 6
 and use the record backend; the 2021.3 baselines above are historical only. The Game Pass build ships a 4 KB **stub**
 `com.rlabrecque.steamworks.net` (no real Steamworks types) — see the Steam isolation in
 `Net/ISteamBridge.cs`.

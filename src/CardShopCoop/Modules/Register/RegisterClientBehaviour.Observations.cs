@@ -317,16 +317,24 @@ namespace CardShopCoop.Modules.Register
                 return;
             }
 
-            CoopPlugin.Log.LogInfo("[register] observed change slot=" + change.m_Index
-                + " coin=" + change.m_IsCoin + " takeBack=" + capture.TakeBack
+            var slot = RegisterInterop.ChangeSlot(capture.Counter, change);
+            if (slot < 0)
+            {
+                CoopPlugin.Log.LogWarning("[register] change object is not in the counter's "
+                    + "denomination list; dropping the click.");
+                return;
+            }
+
+            CoopPlugin.Log.LogInfo("[register] observed change slot=" + slot
+                + " index=" + change.m_Index + " coin=" + change.m_IsCoin
+                + " takeBack=" + capture.TakeBack
                 + " value=" + change.m_ValueDouble.ToString("F3")
                 + " given=" + RegisterInterop.GivenAmount(change)
                 + " counterTotal=" + RegisterInterop.Total(change.m_CashierCounter).ToString("F3"));
             Send(new RegisterChangeIntent
             {
                 Counter = capture.Counter,
-                Slot = change.m_Index,
-                IsCoin = change.m_IsCoin,
+                Slot = slot,
                 TakeBack = capture.TakeBack,
             });
         }

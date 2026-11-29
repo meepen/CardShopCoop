@@ -360,7 +360,7 @@ namespace CardShopCoop.Modules.Register
                 var count = 0;
                 for (var c = 0; changes != null && c < changes.Length; c++)
                 {
-                    if (changes[c].Slot == change.m_Index && changes[c].IsCoin == change.m_IsCoin)
+                    if (changes[c].Slot == i)
                     {
                         count = changes[c].Count;
                         break;

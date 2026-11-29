@@ -165,9 +165,7 @@ namespace CardShopCoop.Modules.Register
                 {
                     changes.Add(new RegisterChange
                     {
-                        Slot = change.m_Index,
-                        IsCoin = change.m_IsCoin,
-                        Value = change.m_ValueDouble,
+                        Slot = i,
                         Count = count,
                     });
                 }

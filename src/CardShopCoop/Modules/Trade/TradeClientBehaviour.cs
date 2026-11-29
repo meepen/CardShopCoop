@@ -1255,7 +1255,11 @@ namespace CardShopCoop.Modules.Trade
                 }
 
                 var price = TradeInterop.PriceSet(__instance);
-                var manager = CSingleton<CGameManager>.Instance;
+                // Never use CSingleton<T>.Instance for a scene manager: touching it before the
+                // real object exists fabricates an empty (singleton)CGameManager whose m_TextSO
+                // and other serialized refs are null. SceneRef never creates that placeholder
+                // and prefers a live scene instance.
+                var manager = SceneRef<CGameManager>.Get();
                 var yen = manager != null
                     && manager.m_CurrencyType == EMoneyCurrencyType.Yen;
                 var text = yen

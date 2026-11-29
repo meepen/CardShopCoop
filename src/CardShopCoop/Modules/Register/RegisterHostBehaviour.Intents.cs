@@ -121,7 +121,7 @@ namespace CardShopCoop.Modules.Register
                 return ActionOutcome.Reject("register command is missing");
             }
 
-            RegisterActions.Change(message.Counter, message.Slot, message.IsCoin, message.TakeBack);
+            RegisterActions.Change(message.Counter, message.Slot, message.TakeBack);
             PublishCheckout(message.Counter, message.ActionId);
             return ActionOutcome.Applied();
         }

@@ -114,6 +114,8 @@ namespace CardShopCoop.Modules.Presence
         /// window can re-snapshot its wardrobe controls after a failed template recovers.</summary>
         internal int EditorGeneration => _editorGeneration;
         private bool _loggedAnimParams;
+        private static int _refusedHairSlots;
+        private static int _refusedApparelSlots;
         private GameObject _editorHolder;
         private CC.CharacterCustomization _editorCustomization;
         private bool _editorFemale;
@@ -772,58 +774,62 @@ namespace CardShopCoop.Modules.Presence
                 return null;
             }
 
-            var sourceCustom = source.m_CharacterCustom;
-            Util.MemoryProbe.Log("editor-template:before female=" + female);
-            _editorHolder = new GameObject("CoopCharacterEditorTemplate");
-            _editorHolder.SetActive(false);
-            var clone = Object.Instantiate(source.gameObject, _editorHolder.transform);
-            clone.AddComponent<CoopOwnedVisual>();
-            var customer = clone.GetComponent<Customer>();
-            var customization = customer != null
-                ? customer.m_CharacterCustom
-                : clone.GetComponentInChildren<CC.CharacterCustomization>(true);
             try
             {
+                var sourceCustom = source.m_CharacterCustom;
+                Util.MemoryProbe.Log("editor-template:before female=" + female);
+                _editorHolder = new GameObject("CoopCharacterEditorTemplate");
+                _editorHolder.SetActive(false);
+                var clone = Object.Instantiate(source.gameObject, _editorHolder.transform);
+                clone.AddComponent<CoopOwnedVisual>();
+                var customer = clone.GetComponent<Customer>();
+                var customization = customer != null
+                    ? customer.m_CharacterCustom
+                    : clone.GetComponentInChildren<CC.CharacterCustomization>(true);
+                if (customization == null)
+                {
+                    FailEditor(female, "the body has no CharacterCustomization.");
+                    return null;
+                }
+
                 CharacterClone.PrepareForDressing(customization, sourceCustom, source.transform,
                     clone.transform, (female ? "Female" : "Male") + "0", "character editor template");
+
+                _editorFailed = false;
+                _editorCustomization = customization;
+                _editorGeneration++;
+                SceneComponentRegistry<CC.CharacterCustomization>.Register(_editorCustomization);
+                _editorFemale = female;
+                CoopPlugin.Log.LogInfo($"character editor template: {(female ? "female" : "male")}, hair slots={_editorCustomization.HairTables.Count}, apparel slots={_editorCustomization.ApparelTables.Count}, presets={(_editorCustomization.Presets != null && _editorCustomization.Presets.Presets != null ? _editorCustomization.Presets.Presets.Count : 0)}");
+                Util.MemoryProbe.Log("editor-template:after female=" + female);
+                return _editorCustomization;
             }
             catch (System.Exception error)
             {
-                // A cosmetic template must never take the co-op window down with it: clean up,
-                // log the full failure, and degrade to a model-less character panel until the
-                // tab is reopened.
-                Object.DestroyImmediate(_editorHolder);
-                _editorHolder = null;
-                _editorCustomization = null;
-                _editorFailed = true;
-                _editorFailedFemale = female;
-                CoopPlugin.Log.LogError("character editor template failed ("
-                    + (female ? "female" : "male") + "): " + error);
+                // A cosmetic template must never take the co-op window or a join down with it:
+                // clean up, log the full failure, and degrade to a model-less character panel
+                // until the tab is reopened.
+                FailEditor(female, error.ToString());
                 return null;
             }
+        }
 
-            if (customization == null)
+        /// <summary>Destroys a partially built template and latches the failure for this gender
+        /// so a cosmetic problem cannot escape into the UI/join path or be retried every pass.</summary>
+        private void FailEditor(bool female, string error)
+        {
+            if (_editorHolder != null)
             {
-                // A template with no CharacterCustomization cannot be used at all; latch it like
-                // a failure so it is not instantiated again on every UI pass.
                 Object.DestroyImmediate(_editorHolder);
                 _editorHolder = null;
-                _editorCustomization = null;
-                _editorFailed = true;
-                _editorFailedFemale = female;
-                CoopPlugin.Log.LogError("character editor template for the "
-                    + (female ? "female" : "male") + " body has no CharacterCustomization.");
-                return null;
             }
 
-            _editorFailed = false;
-            _editorCustomization = customization;
+            _editorCustomization = null;
+            _editorFailed = true;
+            _editorFailedFemale = female;
             _editorGeneration++;
-            SceneComponentRegistry<CC.CharacterCustomization>.Register(_editorCustomization);
-            _editorFemale = female;
-            CoopPlugin.Log.LogInfo($"character editor template: {(female ? "female" : "male")}, hair slots={_editorCustomization.HairTables.Count}, apparel slots={_editorCustomization.ApparelTables.Count}, presets={(_editorCustomization.Presets != null && _editorCustomization.Presets.Presets != null ? _editorCustomization.Presets.Presets.Count : 0)}");
-            Util.MemoryProbe.Log("editor-template:after female=" + female);
-            return _editorCustomization;
+            CoopPlugin.Log.LogError("character editor template failed ("
+                + (female ? "female" : "male") + "): " + error);
         }
 
         public List<CC.CC_Property> GetBlendshapes(Transform root, bool female)
@@ -852,6 +858,106 @@ namespace CardShopCoop.Modules.Presence
 
             custom.setBlendshapeByName(propertyName, Mathf.Clamp01(value));
             return true;
+        }
+
+        /// <summary>The game's <c>setHairByName</c>/<c>setApparelByName</c> index the wardrobe
+        /// tables directly and do not bounds-check the slot. A body whose generated collection is
+        /// shorter than its table (a partially prepared clone) or an appearance payload from a
+        /// build with more slots would therefore throw out of the character editor. Apply a slot
+        /// only when the body can actually dress it; the game already no-ops an unknown name.</summary>
+        public bool SetHair(CC.CharacterCustomization custom, int slot, string name)
+        {
+            if (custom == null || string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+
+            if (!HasHairSlot(custom, slot) || slot >= CharacterClone.DressableHairSlots(custom)
+                || custom.HairTables[slot]?.Hairstyles == null)
+            {
+                if (_refusedHairSlots++ < 5)
+                {
+                    CoopPlugin.Log.LogWarning("appearance: refused hair slot " + slot
+                        + " (tables=" + (custom.HairTables?.Count ?? 0)
+                        + ", dressable=" + CharacterClone.DressableHairSlots(custom)
+                        + ", stored=" + (custom.StoredCharacterData?.HairNames?.Count ?? 0) + ").");
+                }
+                return false;
+            }
+
+            custom.setHairByName(name, slot);
+            return true;
+        }
+
+        public bool SetApparel(CC.CharacterCustomization custom, int slot, string name,
+            int material)
+        {
+            if (custom == null || string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+
+            if (!HasApparelSlot(custom, slot) || slot >= CharacterClone.DressableApparelSlots(custom)
+                || custom.ApparelTables[slot]?.Items == null)
+            {
+                if (_refusedApparelSlots++ < 5)
+                {
+                    CoopPlugin.Log.LogWarning("appearance: refused apparel slot " + slot
+                        + " (tables=" + (custom.ApparelTables?.Count ?? 0)
+                        + ", dressable=" + CharacterClone.DressableApparelSlots(custom)
+                        + ", stored=" + (custom.StoredCharacterData?.ApparelNames?.Count ?? 0)
+                        + ").");
+                }
+                return false;
+            }
+
+            var materialCount = ApparelMaterialCount(custom, slot, name);
+            var safeMaterial = materialCount > 0 ? Mathf.Clamp(material, 0, materialCount - 1) : 0;
+            custom.setApparelByName(name, slot, safeMaterial);
+            return true;
+        }
+
+        /// <summary>The game's <c>setHair</c> writes <c>StoredCharacterData.HairColor[slot]</c>
+        /// and <c>HairNames[slot]</c> after applying the mesh. A payload whose stored lists are
+        /// shorter than the body's tables would still throw there even with a valid table slot.</summary>
+        private static bool HasHairSlot(CC.CharacterCustomization custom, int slot)
+        {
+            var data = custom?.StoredCharacterData;
+            return data?.HairNames != null && data.HairColor != null && slot >= 0
+                && slot < data.HairNames.Count && slot < data.HairColor.Count;
+        }
+
+        /// <summary>The apparel counterpart; <c>setApparel</c> writes the name and material
+        /// selection back into <c>StoredCharacterData</c>.</summary>
+        private static bool HasApparelSlot(CC.CharacterCustomization custom, int slot)
+        {
+            var data = custom?.StoredCharacterData;
+            return data?.ApparelNames != null && data.ApparelMaterials != null && slot >= 0
+                && slot < data.ApparelNames.Count && slot < data.ApparelMaterials.Count;
+        }
+
+        /// <summary>The number of colour variants <c>setApparel</c> accepts for a named item.
+        /// Zero means the name is not in this body's table (the game call no-ops) or the item
+        /// ships no variants.</summary>
+        public static int ApparelMaterialCount(CC.CharacterCustomization custom, int slot,
+            string apparelName)
+        {
+            var table = custom?.ApparelTables != null && slot >= 0
+                && slot < custom.ApparelTables.Count ? custom.ApparelTables[slot] : null;
+            if (table?.Items == null || string.IsNullOrEmpty(apparelName))
+            {
+                return 0;
+            }
+
+            for (var i = 0; i < table.Items.Count; i++)
+            {
+                if (table.Items[i].Name == apparelName)
+                {
+                    return table.Items[i].Materials?.Count ?? 0;
+                }
+            }
+
+            return 0;
         }
 
         public bool SetHairColor(CC.CharacterCustomization custom, int slot, Color color)

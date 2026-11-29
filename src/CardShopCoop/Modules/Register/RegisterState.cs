@@ -173,21 +173,12 @@ namespace CardShopCoop.Modules.Register
         }
     }
 
-    /// <summary>One authoritative change denomination. <see cref="Slot"/> is the denomination's
-    /// game index, not its list position; <see cref="Count"/> is the absolute number given.</summary>
+    /// <summary>One authoritative change denomination. <see cref="Slot"/> is its position in the
+    /// counter's prefab-baked denomination list (not <c>m_Index</c>); <see cref="Count"/> is the
+    /// absolute number given.</summary>
     internal sealed class RegisterChange
     {
         public int Slot
-        {
-            get; init;
-        }
-
-        public bool IsCoin
-        {
-            get; init;
-        }
-
-        public double Value
         {
             get; init;
         }
