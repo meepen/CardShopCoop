@@ -1,88 +1,63 @@
-# Remote-player crouch animation
+# Remote-player crouch animations
 
-The networked-player body is a clone of the game's customer prefab, whose Animator is the shared
-`Human_AnimCtrl`. That controller has no crouch state. The mod does **not** edit it or the customer
-prefab. Instead, `Modules/Presence/PresenceCrouchAnimations.cs` builds a Playables graph per
-`CoopAvatar_*`:
+Networked player avatars clone the game's customer prefab, whose shared `Human_AnimCtrl` has no
+crouch state. Instead of editing shared game assets,
+`src/CardShopCoop/Modules/Presence/PresenceCrouchAnimations.cs` attaches a per-avatar Playables
+graph:
 
-- layer 0 is the game's untouched controller and its normal `MoveSpeed`/hold/grab state machines;
-- layer 1 is a `Root`+`Body`+legs crouch overlay with the full `Crouch_Idle_Loop`/`Crouch_Fwd_Loop`
-  takes. `Root` is the humanoid hip bone; it is required or the avatar only hunches its chest at
-  standing height;
-- `PresenceCrouchUpperBody` runs after the Animator and blends the customer's spine/chest/neck
-  back toward their captured standing rotations, leaving only 5% of the crouch lean. Hips and legs
-  keep the full crouch; arms, hands and head are untouched;
-- the layer weight is eased in/out over 0.22 s, so standing↔crouching is a real cross-fade rather
-  than an instant controller swap.
+- **Layer 0**: the game's untouched `Human_AnimCtrl` (`MoveSpeed`, `IsHoldingBox`, `GrabItem`).
+- **Layer 1**: a crouch overlay (`CrouchIdle` ↔ `CrouchWalk`, driven directly by smoothed
+  `AnimSpeed`) eased over `0.2 s` for standing↔crouching.
+- **Dual mask**: empty-handed crouching drives the full body including relaxed crouch arms;
+  carrying a box swaps layer 1 to an arms-free mask so layer 0's `IsHoldingBox` pose keeps holding
+  the box cleanly.
 
-The upper-body hold/grab/expression layers are not in the crouch mask, so box holds and other
-upper-body poses keep working while crouched. Baking the 5% lean into the FBX was tried and
-reverted: Unity's humanoid retargeting to the customer avatar broke and imported the take as a
-standing pose.
+## Committed asset
 
-There is no fallback: if the bundle, either clip, a clip's loop setting, or the avatar's controller
-is missing, the avatar spawn fails loudly with a clear log error instead of silently playing the
-normal animation.
+`src/CardShopCoop/Assets/customer-crouch.bundle` (~38 KB, LZ4 clip-only AssetBundle):
 
-## Source animation
+- `CrouchIdle`: 2.0 s / 60-frame humanoid loop (`isLooping = true`), 30 fps — see [customer-idle/README.md](customer-idle/README.md)
+- `CrouchWalk`: 1.2 s / 36-frame humanoid loop (`isLooping = true`), 30 fps — see [customer-walk/README.md](customer-walk/README.md)
 
-- Pack: Quaternius Universal Animation Library
-- URL: https://quaternius.com/packs/universalanimationlibrary.html
-- License: CC0 1.0 Universal
-- Takes used: `Crouch_Idle_Loop` and `Crouch_Fwd_Loop`
-- Rig: normal-proportioned universal humanoid (not the KayKit chibi rig)
+The bundle contains **only** the two `AnimationClip` assets (no meshes, materials, or avatars). It
+is embedded in `CardShopCoop.csproj` as `CardShopCoop.Assets.customer-crouch.bundle` and loaded
+once by `PresenceCrouchAnimations` (which calls `bundle.Unload(false)` immediately after loading
+both clips). Both clips retarget cleanly to `Male_Combined_HPAvatar` and `Female_Combined_HPAvatar`.
 
-Use the pack's **original `Unity/AnimationLibrary_Unity_Standard.fbx`**. Its
-`Crouch_Idle_Loop` is the real humanoid take that retargets to the customer avatar. The pack's
-`Crouch_Fwd_Loop` Unity export is a T-pose, and the Blender-converted GLB take does not retarget to
-the customer avatar, so the runtime currently uses the humanoid crouch idle for the walk pose too.
-That keeps the player visibly crouched rather than standing or T-posing while moving.
+## Layout
 
-## Exact-prefab verification
+- `crouch_rig.py` — shared Blender 4.5 rig/IK/hand/finger/FBX export helper
+- `customer-idle/IdleCustomerCrouch.py` — authors `CustomerCrouchIdle.fbx`
+- `customer-walk/CrouchWalk.py` — authors `CustomerCrouchWalk.fbx`
+- `BuildCustomerCrouchBundle.cs` — Unity 6000.0.66f2 Editor script that imports both FBX files as
+  Humanoid with `loopTime = true`, extracts standalone `.anim` clips, and builds
+  `src/CardShopCoop/Assets/customer-crouch.bundle`
 
-`ExactCustomerCrouchTest.cs` reproduces the runtime graph on the game's real assets instead of a
-generic humanoid model. Export the installed game with AssetRipper, copy the script to
-`Assets/Editor/` in the exported project, then run **CardShopCoop > Test Exact Customer Crouch**
-(or `-executeMethod ExactCustomerCrouchTest.Run` in batch mode). It loads the exact
-`CustomerPrefab.prefab`, `Human_AnimCtrl.controller`, `Male_Combined_HPAvatar.asset` and the
-embedded `src/CardShopCoop/Assets/coopcrouch.bundle`, then asserts:
+## Rebuilding from source
 
-- `Body`+legs leaves the hips at standing height (observed z=0.983) and only moves the chest;
-- `Root`+`Body`+legs moves the hips to the crouch take's own pose (observed z=0.489).
+1. Export `CustomerCrouchIdle.fbx` and `CustomerCrouchWalk.fbx` with Blender 4.5 (set
+   `CARDSHOP_CUSTOMER_FBX` to `Male_Combined_HPOptimized.fbx`):
 
-The same run also confirms the crouch clip retargets and the hips change, which is the part the
-in-game "slight full-body hunch" report was missing.
+   ```powershell
+   $env:CARDSHOP_CUSTOMER_FBX = "<path to Male_Combined_HPOptimized.fbx>"
+   & "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" `
+     --background --python tools\crouch-animation\customer-idle\IdleCustomerCrouch.py
+   & "C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" `
+     --background --python tools\crouch-animation\customer-walk\CrouchWalk.py
+   ```
 
-## Rebuilding the bundle
+2. In a Unity **6000.0.66f2** project, copy:
+   - `%TEMP%\CustomerCrouchIdle.fbx` → `Assets/CustomerCrouch/CustomerCrouch.fbx`
+   - `%TEMP%\CustomerCrouchWalk.fbx` → `Assets/CustomerCrouchWalk/CustomerCrouchWalk.fbx`
+   - `tools\crouch-animation\BuildCustomerCrouchBundle.cs` → `Assets/Editor/BuildCustomerCrouchBundle.cs`
 
-1. Install Unity **6000.0.66f2** (the version both live game builds use).
-2. Create a new 3D project.
-3. Copy the pack's `Unity/AnimationLibrary_Unity_Standard.fbx` to
-   `Assets/QuaterniusOriginal/`.
-4. Copy `BuildCrouchBundle.cs` to `Assets/Editor/`.
-5. Close/reopen the editor so the script compiles.
-6. Run it from **CardShopCoop > Build Crouch Bundle**, or in batch mode:
+3. Run **CardShopCoop > Build Customer Crouch Bundle**, or in batch mode:
 
    ```powershell
    $env:CARDSHOP_REPO = (Resolve-Path .).Path
    & "C:\Program Files\Unity\6000.0.66f2\Editor\Unity.exe" `
-     -batchmode -quit -nographics `
+     -batchmode -nographics `
      -projectPath "<your Unity project>" `
-     -executeMethod BuildCrouchBundle.Build `
-     -logFile "$env:TEMP\crouch-build.log"
+     -executeMethod BuildCustomerCrouchBundle.Build `
+     -logFile "$env:TEMP\customer-crouch-build.log" -quit
    ```
-
-The script configures the FBX as Humanoid, preserves the two real takes, sets their wrap mode to
-Loop, builds `coopcrouch.bundle` for StandaloneWindows64 with LZ4 compression, and copies it to
-`src/CardShopCoop/Assets/coopcrouch.bundle`. It deliberately does **not** assign
-`importer.clipAnimations` or rename the clips: doing that replaced the FBX takes with Unity's
-default standing pose. The plugin embeds the bundle as
-`CardShopCoop.Assets.coopcrouch.bundle` and finds the takes by their `Crouch_Idle_Loop` /
-`Crouch_Fwd_Loop` suffix.
-
-## Runtime notes
-
-- The clips are humanoid and retarget to both `Male_Combined_HPAvatar` and
-  `Female_Combined_HPAvatar`.
-- `PresenceStateMessage` carries a `Crouching` flag on the existing 15 Hz state stream. This is a
-  patch-level message change; both peers must run the same build.

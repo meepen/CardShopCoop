@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
@@ -7,55 +6,92 @@ using UnityEngine.Playables;
 namespace CardShopCoop.Modules.Presence
 {
     /// <summary>
-    /// Loads the customer-prefab crouch clips and blends them over one networked-player avatar.
+    /// Loads the customer-prefab crouch clips and blends them over one networked-player avatar,
+    /// and also drives reverse standing walk when moving backward.
     ///
     /// <para>The game's customer animator (<c>Human_AnimCtrl</c>) is a shared asset used by every
-    /// customer, worker and any other mod that clones a customer body. It has no crouch state.
-    /// Instead of editing it or swapping in a modified controller, each avatar clone gets a
-    /// Playables graph: layer 0 is the game's untouched controller, and layer 1 is a
-    /// `Root`+`Body`+arms+legs crouch overlay whose weight lerps in and out.</para>
+    /// customer, worker and any other mod that clones a customer body. It has no crouch state and
+    /// only plays its standing walk forward. Instead of editing it, each avatar clone gets a
+    /// Playables graph:</para>
+    /// <list type="bullet">
+    /// <item>Layer 0: the game's untouched controller (<c>Idle</c>, forward <c>Walk</c>,
+    /// <c>IsHoldingBox</c>, <c>GrabItem</c>, expressions).</item>
+    /// <item>Layer 1: the game's own <c>HumanWalk</c> clip played in reverse (<c>-0.85x</c>) when
+    /// standing and walking backward.</item>
+    /// <item>Layer 2: the crouch overlay (<c>CrouchIdle</c> ↔ <c>CrouchWalk</c>, reversing
+    /// <c>CrouchWalk</c> when moving backward).</item>
+    /// </list>
     ///
-    /// <para>The two clips are authored on the customer prefab's own skeleton and proportions:
-    /// a 2.0 s crouch idle and a 1.333 s crouch walk. They contain the body sway, arm swing,
-    /// ankle roll and foot lift directly; there is no runtime torso dampener. Foot and toe bones
-    /// are added to the mask explicitly so the base controller cannot pin the feet.</para>
+    /// <para>Both crouch clips (<c>CrouchIdle</c>, 2.0 s, and <c>CrouchWalk</c>, 1.2 s) are
+    /// authored on the customer prefab's skeleton, baked with native Mechanim looping, and packaged
+    /// in one clip-only AssetBundle. Empty-handed layers drive the full body; holding a box swaps
+    /// them to an arms-free mask so layer 0's <c>IsHoldingBox</c> arm pose stays intact.</para>
     /// </summary>
     internal static class PresenceCrouchAnimations
     {
-        private const string IdleResourceName =
-            "CardShopCoop.Assets.customer-crouch-idle.bundle";
-        private const string WalkResourceName =
-            "CardShopCoop.Assets.customer-crouch-walk.bundle";
-        private const float BlendSeconds = 0.22f;
-        private const float WalkBlendSeconds = 0.18f;
-        private const float WalkBlendStart = 0.1f;
-        private const float WalkBlendEnd = 0.7f;
+        private const string BundleResourceName =
+            "CardShopCoop.Assets.customer-crouch.bundle";
+        private const string IdleClipName = "CrouchIdle";
+        private const string WalkClipName = "CrouchWalk";
+        private const string StandingWalkClipName = "HumanWalk";
+        private const double StandingWalkSpeed = 0.85;
+        private const float BlendSeconds = 0.2f;
 
-        private static AssetBundle _idleBundle;
-        private static AssetBundle _walkBundle;
+        private static readonly HumanBodyBones[] FootBones =
+        {
+            HumanBodyBones.LeftFoot,
+            HumanBodyBones.LeftToes,
+            HumanBodyBones.RightFoot,
+            HumanBodyBones.RightToes,
+        };
+
         private static AnimationClip _crouchIdle;
         private static AnimationClip _crouchWalk;
 
-        /// <summary>Per-avatar Playables graph. The controller playable is the game's original
-        /// controller; the crouch layer is masked to the hips, body, arms, head, fingers and legs.
-        /// The layer weight is eased, so standing↔crouching never snaps.</summary>
+        /// <summary>Per-avatar Playables graph. Layer 0 is the game's original controller, layer 1
+        /// reverses <c>HumanWalk</c> when backing up standing, and layer 2 blends the crouch clips.
+        /// Both overlay layers swap between a full-body mask (empty-handed) and an arms-free mask
+        /// (holding a box) so box holds stay intact.</summary>
         internal sealed class CrouchVisual : IDisposable
         {
             public PlayableGraph Graph;
             public AnimationLayerMixerPlayable Mixer;
             public AnimatorControllerPlayable Controller;
             public AnimationMixerPlayable CrouchMixer;
-            public AvatarMask Mask;
+            public AnimationClipPlayable WalkPlayable;
+            public AvatarMask FullBodyMask;
+            public AvatarMask LowerBodyMask;
+            public uint CrouchLayerIndex;
+            public bool HasReverseStandingWalk;
 
-            private float _weight;
-            private float _walkWeight;
+            private float _crouchWeight;
+            private float _reverseWalkWeight;
+            private double _walkDirection = 1.0;
             private bool _target;
-
-            public float Weight => _weight;
+            private bool _holdingBox;
 
             public void SetCrouching(bool crouching)
             {
                 _target = crouching;
+            }
+
+            public void SetHoldingBox(bool holdingBox)
+            {
+                if (_holdingBox == holdingBox)
+                {
+                    return;
+                }
+
+                _holdingBox = holdingBox;
+                if (Graph.IsValid())
+                {
+                    var mask = holdingBox ? LowerBodyMask : FullBodyMask;
+                    if (HasReverseStandingWalk)
+                    {
+                        Mixer.SetLayerMaskFromAvatarMask(1u, mask);
+                    }
+                    Mixer.SetLayerMaskFromAvatarMask(CrouchLayerIndex, mask);
+                }
             }
 
             public void SetFloat(int hash, float value)
@@ -73,19 +109,30 @@ namespace CardShopCoop.Modules.Presence
                 Controller.SetTrigger(name);
             }
 
-            public void Tick(float deltaTime, float speed)
+            public void Tick(float deltaTime, float speed, bool movingBackward)
             {
-                var target = _target ? 1f : 0f;
-                _weight = Mathf.MoveTowards(_weight, target, deltaTime / BlendSeconds);
-                Mixer.SetInputWeight(1, Mathf.SmoothStep(0f, 1f, _weight));
+                var crouchTarget = _target ? 1f : 0f;
+                _crouchWeight = Mathf.MoveTowards(_crouchWeight, crouchTarget, deltaTime / BlendSeconds);
+                Mixer.SetInputWeight((int)CrouchLayerIndex, Mathf.SmoothStep(0f, 1f, _crouchWeight));
 
-                var walkTarget = Mathf.Clamp01((speed - WalkBlendStart)
-                    / (WalkBlendEnd - WalkBlendStart));
-                _walkWeight = Mathf.MoveTowards(_walkWeight, walkTarget,
-                    deltaTime / WalkBlendSeconds);
-                var walk = Mathf.SmoothStep(0f, 1f, _walkWeight);
+                var walk = Mathf.Clamp01(speed);
                 CrouchMixer.SetInputWeight(0, 1f - walk);
                 CrouchMixer.SetInputWeight(1, walk);
+
+                var dir = movingBackward ? -1.0 : 1.0;
+                if (dir != _walkDirection)
+                {
+                    WalkPlayable.SetSpeed(dir);
+                    _walkDirection = dir;
+                }
+
+                if (HasReverseStandingWalk)
+                {
+                    var reverseTarget = (!_target && movingBackward) ? walk : 0f;
+                    _reverseWalkWeight = Mathf.MoveTowards(
+                        _reverseWalkWeight, reverseTarget, deltaTime / BlendSeconds);
+                    Mixer.SetInputWeight(1, Mathf.SmoothStep(0f, 1f, _reverseWalkWeight));
+                }
             }
 
             public void Dispose()
@@ -95,12 +142,17 @@ namespace CardShopCoop.Modules.Presence
                     Graph.Destroy();
                 }
 
-                if (Mask != null)
+                if (FullBodyMask != null)
                 {
-                    UnityEngine.Object.Destroy(Mask);
+                    UnityEngine.Object.Destroy(FullBodyMask);
+                    FullBodyMask = null;
                 }
 
-                Mask = null;
+                if (LowerBodyMask != null)
+                {
+                    UnityEngine.Object.Destroy(LowerBodyMask);
+                    LowerBodyMask = null;
+                }
             }
         }
 
@@ -124,61 +176,61 @@ namespace CardShopCoop.Modules.Presence
 
             EnsureLoaded();
 
+            var standingWalkClip = FindStandingWalkClip(original);
+            var hasReverseWalk = standingWalkClip != null;
+            var crouchLayerIndex = hasReverseWalk ? 2 : 1;
+
             var graph = PlayableGraph.Create("CoopCrouch_" + who);
             var output = AnimationPlayableOutput.Create(graph, "CoopCrouch", animator);
-            var mixer = AnimationLayerMixerPlayable.Create(graph, 2);
+            var mixer = AnimationLayerMixerPlayable.Create(graph, crouchLayerIndex + 1);
             var controller = AnimatorControllerPlayable.Create(graph, original);
             graph.Connect(controller, 0, mixer, 0);
             mixer.SetInputWeight(0, 1f);
-            mixer.SetLayerAdditive(1, false);
+
+            var fullBodyMask = BuildMask(animator, includeArms: true);
+            var lowerBodyMask = BuildMask(animator, includeArms: false);
+
+            if (hasReverseWalk)
+            {
+                var reverseWalk = AnimationClipPlayable.Create(graph, standingWalkClip);
+                reverseWalk.SetSpeed(-StandingWalkSpeed);
+                reverseWalk.Play();
+                graph.Connect(reverseWalk, 0, mixer, 1);
+                mixer.SetLayerAdditive(1, false);
+                mixer.SetLayerMaskFromAvatarMask(1u, fullBodyMask);
+                mixer.SetInputWeight(1, 0f);
+            }
 
             var crouchMixer = AnimationMixerPlayable.Create(graph, 2);
             var idle = AnimationClipPlayable.Create(graph, _crouchIdle);
             var walk = AnimationClipPlayable.Create(graph, _crouchWalk);
+            idle.SetApplyFootIK(false);
+            walk.SetApplyFootIK(false);
             idle.SetSpeed(1.0);
             walk.SetSpeed(1.0);
+            // New clip playables start paused. Play them explicitly; graph.Play() alone only
+            // starts the graph, and a paused clip would hold its first frame forever.
+            idle.Play();
+            walk.Play();
             graph.Connect(idle, 0, crouchMixer, 0);
             graph.Connect(walk, 0, crouchMixer, 1);
+            // The base controller and every mixer also need their own play state; starting only
+            // the graph leaves paused child playables at time zero.
+            controller.Play("Base Layer.Idle", 0, 0f);
+            crouchMixer.Play();
+            mixer.Play();
             crouchMixer.SetInputWeight(0, 1f);
             crouchMixer.SetInputWeight(1, 0f);
-            graph.Connect(crouchMixer, 0, mixer, 1);
-            mixer.SetInputWeight(1, 0f);
-
-            var mask = new AvatarMask();
-            for (var i = 0; i < (int)AvatarMaskBodyPart.LastBodyPart; i++)
-            {
-                mask.SetHumanoidBodyPartActive((AvatarMaskBodyPart)i, false);
-            }
-            // Root is the humanoid hip bone. The Body part alone covers the chest and spine,
-            // not the hips, so without Root the legs bend but the character stays at standing
-            // height.
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Root, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Body, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Head, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftLeg, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightLeg, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFootIK, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFootIK, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftArm, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightArm, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFingers, true);
-            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFingers, true);
-            // The humanoid leg mask does not always carry the foot/toe transforms on every
-            // avatar; add them explicitly so the authored ankle roll is not pinned by the base
-            // controller.
-            for (var part = HumanBodyBones.LeftFoot; part <= HumanBodyBones.LeftToes; part++)
-            {
-                AddBone(mask, animator, part);
-            }
-            for (var part = HumanBodyBones.RightFoot; part <= HumanBodyBones.RightToes; part++)
-            {
-                AddBone(mask, animator, part);
-            }
-            mixer.SetLayerMaskFromAvatarMask(1u, mask);
+            graph.Connect(crouchMixer, 0, mixer, crouchLayerIndex);
+            mixer.SetLayerAdditive((uint)crouchLayerIndex, false);
+            mixer.SetLayerMaskFromAvatarMask((uint)crouchLayerIndex, fullBodyMask);
+            mixer.SetInputWeight(crouchLayerIndex, 0f);
 
             // The graph is the sole pose source. Leaving the Animator's own controller assigned
             // would let it evaluate a second, independent state machine over the graph.
             animator.runtimeAnimatorController = null;
+            animator.speed = 1f;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
 
             output.SetSourcePlayable(mixer);
             graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
@@ -190,17 +242,71 @@ namespace CardShopCoop.Modules.Presence
                 Mixer = mixer,
                 Controller = controller,
                 CrouchMixer = crouchMixer,
-                Mask = mask,
+                WalkPlayable = walk,
+                FullBodyMask = fullBodyMask,
+                LowerBodyMask = lowerBodyMask,
+                CrouchLayerIndex = (uint)crouchLayerIndex,
+                HasReverseStandingWalk = hasReverseWalk,
             };
         }
 
-        private static void AddBone(AvatarMask mask, Animator animator, HumanBodyBones part)
+        private static AnimationClip FindStandingWalkClip(RuntimeAnimatorController controller)
         {
-            var bone = animator.GetBoneTransform(part);
-            if (bone != null)
+            var clips = controller.animationClips;
+            if (clips == null)
             {
-                mask.AddTransformPath(bone, true);
+                return null;
             }
+
+            for (var i = 0; i < clips.Length; i++)
+            {
+                var clip = clips[i];
+                if (clip != null
+                    && string.Equals(clip.name, StandingWalkClipName, StringComparison.Ordinal)
+                    && clip.isLooping)
+                {
+                    return clip;
+                }
+            }
+
+            return null;
+        }
+
+        private static AvatarMask BuildMask(Animator animator, bool includeArms)
+        {
+            var mask = new AvatarMask();
+            for (var i = 0; i < (int)AvatarMaskBodyPart.LastBodyPart; i++)
+            {
+                mask.SetHumanoidBodyPartActive((AvatarMaskBodyPart)i, false);
+            }
+
+            // Root is the humanoid hip bone. The Body part alone covers the chest and spine,
+            // not the hips, so without Root the legs bend but the character stays at standing
+            // height.
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Root, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Body, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Head, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftLeg, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightLeg, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFootIK, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFootIK, true);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftArm, includeArms);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightArm, includeArms);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFingers, includeArms);
+            mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFingers, includeArms);
+
+            // Only add the four explicit foot/toe bones (non-recursively) so the authored ankle
+            // roll is never pinned by the base controller and upper-body bones are never pulled in.
+            for (var i = 0; i < FootBones.Length; i++)
+            {
+                var bone = animator.GetBoneTransform(FootBones[i]);
+                if (bone != null)
+                {
+                    mask.AddTransformPath(bone, false);
+                }
+            }
+
+            return mask;
         }
 
         private static void EnsureLoaded()
@@ -210,24 +316,14 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            _crouchIdle = LoadClip(IdleResourceName, "idle");
-            _crouchWalk = LoadClip(WalkResourceName, "walk");
-
-            CoopPlugin.Log.LogInfo("crouch animation bundles loaded: idle="
-                + _crouchIdle.length.ToString("F2") + "s walk="
-                + _crouchWalk.length.ToString("F2") + "s humanoid=True/True loop=True/True");
-        }
-
-        private static AnimationClip LoadClip(string resourceName, string label)
-        {
             byte[] bytes;
             using (var stream = typeof(PresenceCrouchAnimations).Assembly
-                .GetManifestResourceStream(resourceName))
+                .GetManifestResourceStream(BundleResourceName))
             {
                 if (stream == null)
                 {
                     throw new InvalidOperationException(
-                        "crouch animation: missing embedded resource " + resourceName);
+                        "crouch animation: missing embedded resource " + BundleResourceName);
                 }
 
                 bytes = new byte[stream.Length];
@@ -248,43 +344,46 @@ namespace CardShopCoop.Modules.Presence
             if (bundle == null)
             {
                 throw new InvalidOperationException(
-                    "crouch animation: AssetBundle.LoadFromMemory returned null for " + label);
+                    "crouch animation: AssetBundle.LoadFromMemory returned null.");
             }
-            if (label == "idle")
+
+            try
             {
-                _idleBundle = bundle;
+                var idle = LoadAndValidateClip(bundle, IdleClipName);
+                var walk = LoadAndValidateClip(bundle, WalkClipName);
+                _crouchIdle = idle;
+                _crouchWalk = walk;
             }
-            else
+            finally
             {
-                _walkBundle = bundle;
+                // Keep the loaded AnimationClips alive while freeing the bundle container memory.
+                bundle.Unload(false);
             }
 
-            var clips = bundle.LoadAllAssets<AnimationClip>();
-            for (var i = 0; i < clips.Length; i++)
+            CoopPlugin.Log.LogInfo("crouch animation bundle loaded: idle="
+                + _crouchIdle.length.ToString("F2") + "s walk="
+                + _crouchWalk.length.ToString("F2") + "s humanoid=True/True looping=True/True");
+        }
+
+        private static AnimationClip LoadAndValidateClip(AssetBundle bundle, string clipName)
+        {
+            var clip = bundle.LoadAsset<AnimationClip>(clipName);
+            if (clip == null)
             {
-                var clip = clips[i];
-                if (clip == null
-                    || clip.name.StartsWith("__preview__", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-
-                if (!clip.isHumanMotion)
-                {
-                    throw new InvalidOperationException(
-                        "crouch animation: " + label + " clip is not humanoid");
-                }
-                if (clip.wrapMode != WrapMode.Loop)
-                {
-                    throw new InvalidOperationException(
-                        "crouch animation: " + label + " clip must be Loop");
-                }
-                return clip;
+                throw new InvalidOperationException(
+                    "crouch animation: bundle is missing AnimationClip '" + clipName + "'");
             }
-
-            throw new InvalidOperationException(
-                "crouch animation: " + label + " bundle has no AnimationClip");
+            if (!clip.isHumanMotion)
+            {
+                throw new InvalidOperationException(
+                    "crouch animation: clip '" + clipName + "' is not humanoid");
+            }
+            if (!clip.isLooping)
+            {
+                throw new InvalidOperationException(
+                    "crouch animation: clip '" + clipName + "' must have loopTime enabled");
+            }
+            return clip;
         }
     }
 }

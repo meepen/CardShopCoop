@@ -1,4 +1,4 @@
-﻿using CardShopCoop.Runtime;
+using CardShopCoop.Runtime;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
@@ -46,8 +46,9 @@ namespace CardShopCoop.Modules.Presence
             public Animator Anim;
             public bool HasMoveSpeed;
             public bool HasHoldingBox;
-            // Crouch is a lower-body Playables layer blended over the game's shared
-            // Human_AnimCtrl. The asset itself is never modified.
+            // Crouch is a Playables overlay layer blended over the game's shared
+            // Human_AnimCtrl (full body empty-handed, arms-free when holding a box). The asset
+            // itself is never modified.
             public bool Crouching;
             public PresenceCrouchAnimations.CrouchVisual Crouch;
             public TMPro.TMP_Text NameTag;
@@ -70,6 +71,7 @@ namespace CardShopCoop.Modules.Presence
             // is an arrival-time estimate and can remain stale while a sender is idle.
             public float AnimSpeed;
             public float AppliedAnimSpeed = float.NaN;
+            public bool MovingBackward;
             public Vector3 PreviousRenderedPosition;
             public bool HasRenderedPosition;
             public byte HoldState;
@@ -1897,6 +1899,18 @@ namespace CardShopCoop.Modules.Presence
                         {
                             var renderedDelta = t.position - av.PreviousRenderedPosition;
                             renderedDelta.y = 0f;
+                            if (!snap && renderedDelta.sqrMagnitude > 1e-6f)
+                            {
+                                var forwardDot = Vector3.Dot(renderedDelta.normalized, t.forward);
+                                if (forwardDot < -0.25f)
+                                {
+                                    av.MovingBackward = true;
+                                }
+                                else if (forwardDot > 0.1f)
+                                {
+                                    av.MovingBackward = false;
+                                }
+                            }
                             var renderedSpeed = snap
                                 ? 0f
                                 : Mathf.Min(renderedDelta.magnitude / Mathf.Max(dt, 0.0001f), 6f);
@@ -1913,8 +1927,9 @@ namespace CardShopCoop.Modules.Presence
                             }
                         }
 
-                        if (float.IsNaN(av.AppliedAnimSpeed)
-                            || Mathf.Abs(av.AppliedAnimSpeed - av.AnimSpeed) > 0.01f)
+                        if (av.Crouch != null
+                            && (float.IsNaN(av.AppliedAnimSpeed)
+                                || Mathf.Abs(av.AppliedAnimSpeed - av.AnimSpeed) > 0.01f))
                         {
                             av.Crouch.SetFloat(MoveSpeedHash, av.AnimSpeed);
                             av.AppliedAnimSpeed = av.AnimSpeed;
@@ -1923,32 +1938,23 @@ namespace CardShopCoop.Modules.Presence
                     if (av.HasHoldingBox)
                     {
                         var holding = av.HoldState == (byte)PlayerHoldState.Box;
-                        if (!av.HoldingBoxPoseSet || av.HoldingBoxPose != holding)
+                        if (av.Crouch != null
+                            && (!av.HoldingBoxPoseSet || av.HoldingBoxPose != holding))
                         {
                             av.Crouch.SetBool(IsHoldingBoxHash, holding);
+                            av.Crouch.SetHoldingBox(holding);
                             av.HoldingBoxPose = holding;
                             av.HoldingBoxPoseSet = true;
                         }
                     }
                 }
 
-                // Blend the lower-body crouch layer in/out. The game's controller keeps running
+                // Blend the crouch overlay layer in/out. The game's controller keeps running
                 // underneath, so this is a real cross-fade rather than a state-machine reset.
                 if (av.Crouch != null)
                 {
                     av.Crouch.SetCrouching(av.Crouching);
-                    var previousWeight = av.Crouch.Weight;
-                    av.Crouch.Tick(dt, av.AnimSpeed);
-                    var weight = av.Crouch.Weight;
-                    if ((previousWeight < 0.5f && weight >= 0.5f)
-                        || (previousWeight >= 0.5f && weight < 0.5f)
-                        || (previousWeight < 0.999f && weight >= 0.999f)
-                        || (previousWeight > 0.001f && weight <= 0.001f))
-                    {
-                        CoopPlugin.Log.LogInfo("crouch layer '" + av.Name + "' key="
-                            + av.ConnId + " weight=" + weight.ToString("F2")
-                            + " target=" + av.Crouching);
-                    }
+                    av.Crouch.Tick(dt, av.AnimSpeed, av.MovingBackward);
                 }
 
                 // A carried box is the authoritative box itself, attached to the holder's avatar
@@ -2302,6 +2308,7 @@ namespace CardShopCoop.Modules.Presence
                 av.HasRenderedPosition = false;
                 av.AnimSpeed = 0f;
                 av.AppliedAnimSpeed = float.NaN;
+                av.MovingBackward = false;
                 av.HoldingBoxPoseSet = false; // fresh Animator: the pose must be pushed once
 
                 if (av.Anim != null)
@@ -2331,11 +2338,10 @@ namespace CardShopCoop.Modules.Presence
                     }
                 }
 
-                // The crouch stance is a per-clone override of the game's shared
-                // Human_AnimCtrl. It maps only the base Idle/Walk states to real crouch clips,
-                // so the upper-body hold/grab/expression layers keep working and no shared game
-                // asset is edited. If the bundle or clip mapping is unavailable, the avatar
-                // simply keeps its normal animation.
+                // The crouch stance is a per-clone Playables graph layered over the game's
+                // shared Human_AnimCtrl, so no shared game asset is edited. Empty-handed crouch
+                // drives the full body; holding a box switches the layer to an arms-free mask so
+                // Human_AnimCtrl's IsHoldingBox pose keeps holding the box cleanly.
                 if (av.Anim == null)
                 {
                     throw new System.InvalidOperationException(
@@ -2346,6 +2352,7 @@ namespace CardShopCoop.Modules.Presence
                     ? av.Anim.runtimeAnimatorController.name : "<none>";
                 av.Crouch = PresenceCrouchAnimations.CreateGraph(av.Anim, av.Name);
                 av.Crouch.SetCrouching(av.Crouching);
+                av.Crouch.SetHoldingBox(av.HoldState == (byte)PlayerHoldState.Box);
 
                 var heightFactor = GetCharacterHeightFactor(cust?.m_CharacterCustom);
                 av.NameTag = MakeTag(clone.transform, av.Name, 2.25f * heightFactor, Color.white);
@@ -2370,6 +2377,7 @@ namespace CardShopCoop.Modules.Presence
                 // and on some builds that callback switches the body off. Re-assert the root here so
                 // the avatar is always spawned visible regardless of what the strip did.
                 clone.SetActive(true);
+                ForceAvatarHighDetail(clone);
                 if (!clone.activeInHierarchy)
                 {
                     // Bug telemetry: the stripped avatar body still came up inactive on this build,
@@ -2428,6 +2436,63 @@ namespace CardShopCoop.Modules.Presence
                 return property.floatValue;
             }
             return 1f;
+        }
+
+        /// <summary>Locks every <see cref="LODGroup"/> on a remote player avatar to its highest
+        /// populated LOD and upgrades skinned meshes from 2-bone to 4-bone skinning. The game's
+        /// pants and body prefabs drop to coarse low-poly LODs at ~0.5 screen height (a few meters
+        /// away, even closer when crouched), turning bent knees blocky. Player avatars are few
+        /// enough that keeping LOD 0 and 4-bone skinning has negligible cost.</summary>
+        private static void ForceAvatarHighDetail(GameObject root)
+        {
+            var lodGroups = root.GetComponentsInChildren<LODGroup>(true);
+            for (var i = 0; i < lodGroups.Length; i++)
+            {
+                var group = lodGroups[i];
+                if (group == null)
+                {
+                    continue;
+                }
+
+                var lods = group.GetLODs();
+                var bestLod = -1;
+                for (var j = 0; j < lods.Length; j++)
+                {
+                    var renderers = lods[j].renderers;
+                    if (renderers == null)
+                    {
+                        continue;
+                    }
+
+                    for (var r = 0; r < renderers.Length; r++)
+                    {
+                        if (renderers[r] != null)
+                        {
+                            bestLod = j;
+                            break;
+                        }
+                    }
+
+                    if (bestLod >= 0)
+                    {
+                        break;
+                    }
+                }
+
+                if (bestLod >= 0)
+                {
+                    group.ForceLOD(bestLod);
+                }
+            }
+
+            var skinned = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (var i = 0; i < skinned.Length; i++)
+            {
+                if (skinned[i] != null)
+                {
+                    skinned[i].quality = SkinQuality.Bone4;
+                }
+            }
         }
 
         private static void TrySpawnBinder(RemoteAvatar av)

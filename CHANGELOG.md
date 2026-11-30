@@ -2,10 +2,14 @@
 
 ## 2.4.0
 
+- Added crouch animations (idle and walk) for other players.
+- Players walking backwards now step backwards instead of playing the forward walk animation, both standing and crouched.
+- Fixed other players' avatars dropping to blocky low-poly models (especially bent knees while crouched) just a few meters away; player avatars now stay at full detail.
 - Guests now use the host's currency while connected, so the register shows the same coins and bills for both players. Their own currency returns when they leave.
 - Fixed register change sometimes applying the wrong coin or bill, including the 100-yen vs 500-yen mix-up. Thanks @TowlieeNetworks on GitHub for the report.
 - Via @TowlieeNetworks on GitHub: Fixed the character editor when a saved appearance or another player's model has a hair or apparel slot the body does not support. The slot is skipped instead of breaking the editor.
 - Via @TowlieeNetworks on GitHub: Fixed a price prompt showing placeholder data before the game manager was ready.
+- For mod authors: exposed live player state (pose, movement, crouch, held items/cards, and appearance) directly on `PlayerRef` in `CardShopCoop.Api`, with canonical `PlayerRef` instances per player.
 
 ## 2.3.1
 

@@ -112,12 +112,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Customer-prefab crouch clips, embedded so the plugin stays a single-DLL download. -->
-    <EmbeddedResource Include="Assets\customer-crouch-idle.bundle">
-      <LogicalName>CardShopCoop.Assets.customer-crouch-idle.bundle</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Assets\customer-crouch-walk.bundle">
-      <LogicalName>CardShopCoop.Assets.customer-crouch-walk.bundle</LogicalName>
+    <!-- Customer-prefab crouch clips (clip-only bundle), embedded for a single-DLL download. -->
+    <EmbeddedResource Include="Assets\customer-crouch.bundle">
+      <LogicalName>CardShopCoop.Assets.customer-crouch.bundle</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
 

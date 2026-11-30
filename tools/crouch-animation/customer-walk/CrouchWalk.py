@@ -1,95 +1,35 @@
-﻿import bpy, math
-from mathutils import Vector, Matrix, Quaternion
+import math
+import os
+import sys
+from mathutils import Vector, Quaternion
 
-src = r"C:\Users\meep\AppData\Local\Temp\cardshop-crouch-unity\Assets\Customer\Male_Combined_HPOptimized.fbx"
-out_blend = r"C:\Users\meep\AppData\Local\Temp\customer-crouch-walk.blend"
-out_fbx = r"C:\Users\meep\AppData\Local\Temp\CustomerCrouchWalk.fbx"
-frames = 40
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from crouch_rig import CustomerRig
+
+src = os.environ.get(
+    "CARDSHOP_CUSTOMER_FBX",
+    r"C:\Users\meep\AppData\Local\Temp\cardshop-crouch-unity\Assets\Customer\Male_Combined_HPOptimized.fbx",
+)
+out_blend = os.environ.get(
+    "CARDSHOP_OUT_BLEND",
+    r"C:\Users\meep\AppData\Local\Temp\customer-crouch-walk.blend",
+)
+out_fbx = os.environ.get(
+    "CARDSHOP_OUT_FBX",
+    r"C:\Users\meep\AppData\Local\Temp\CustomerCrouchWalk.fbx",
+)
+frames = 36
 fps = 30
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.fbx(filepath=src)
-root = bpy.data.objects['WorkerPrefabOptimized']
-root.scale = (1, 1, 1)
-root.location = (0, 0, 0)
-arm = bpy.data.objects['Model']
-for o in bpy.data.objects:
-    if o.type == 'MESH':
-        o.parent = arm
-        o.matrix_parent_inverse = Matrix.Identity(4)
-        o.location = (0, 0, 0)
-        o.scale = (100, 100, 100)
-bpy.context.view_layer.update()
+rig = CustomerRig(src)
+left_side = rig.left_side
+v_toetip_from_ball = Vector((0.0, -0.085, -0.021))
 
-rest_world = {}
-rest_local = {}
-rest_position = {}
-rest_scale = {}
-for pb in arm.pose.bones:
-    pb.rotation_mode = 'QUATERNION'
-    rest_world[pb.name] = pb.matrix.to_quaternion()
-    rest_local[pb.name] = pb.rotation_quaternion.copy()
-    rest_position[pb.name] = pb.location.copy()
-    rest_scale[pb.name] = pb.scale.copy()
-arm_inv = arm.matrix_world.inverted()
 
-def world_to_arm(p):
-    return arm_inv @ p
+def smoothstep(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
 
-def set_world_rotation(name, q):
-    pb = arm.pose.bones[name]
-    head = pb.head.copy()
-    pb.matrix = Matrix.Translation(head) @ q.to_matrix().to_4x4()
-    bpy.context.view_layer.update()
-
-def aim(name, target_name, target_world):
-    pb = arm.pose.bones[name]
-    child = arm.pose.bones[target_name]
-    target = world_to_arm(target_world)
-    rest_dir_local = pb.matrix.to_quaternion().inverted() @ (child.head - pb.head).normalized()
-    current = pb.matrix.to_quaternion() @ rest_dir_local
-    desired = (target - pb.head).normalized()
-    if desired.length < 0.0001 or current.length < 0.0001:
-        return
-    delta = current.rotation_difference(desired)
-    newq = delta @ pb.matrix.to_quaternion()
-    pb.matrix = Matrix.Translation(pb.head) @ newq.to_matrix().to_4x4()
-    bpy.context.view_layer.update()
-
-def solve_two(upper, lower, end, target_world, pole_world):
-    up = arm.pose.bones[upper]
-    lo = arm.pose.bones[lower]
-    en = arm.pose.bones[end]
-    target = world_to_arm(target_world)
-    pole = world_to_arm(pole_world)
-    a = (lo.head - up.head).length
-    b = (en.head - lo.head).length
-    to_t = target - up.head
-    dist = max(abs(a-b)+0.001, min(a+b-0.001, to_t.length))
-    d = to_t.normalized()
-    cosv = max(-1.0, min(1.0, (a*a + dist*dist - b*b)/(2*a*dist)))
-    sinv = math.sqrt(max(0.0, 1.0-cosv*cosv))
-    pv = pole - up.head
-    perp = pv - d * pv.dot(d)
-    if perp.length < 0.0001:
-        perp = d.cross(Vector((0, 0, 1)))
-    perp.normalize()
-    knee = up.head + d*(a*cosv) + perp*(a*sinv)
-    aim(upper, lower, arm.matrix_world @ knee)
-    aim(lower, end, target_world)
-
-def reset_pose():
-    for pb in arm.pose.bones:
-        pb.rotation_mode = 'QUATERNION'
-        pb.location = rest_position[pb.name]
-        pb.rotation_quaternion = rest_local[pb.name]
-        pb.scale = rest_scale[pb.name]
-    bpy.context.view_layer.update()
-
-# The customer's left/right sides in the imported rig.
-left_side = 1.0 if arm.pose.bones['thigh_l'].head.x >= 0 else -1.0
-hand_l_side = 1.0 if (arm.matrix_world @ arm.pose.bones['hand_l'].head).x >= 0 else -1.0
-hand_r_side = 1.0 if (arm.matrix_world @ arm.pose.bones['hand_r'].head).x >= 0 else -1.0
 
 def sample_curve(u, keys):
     u = max(0.0, min(1.0, u))
@@ -97,176 +37,217 @@ def sample_curve(u, keys):
         u0, v0 = keys[i]
         u1, v1 = keys[i + 1]
         if u <= u1:
-            t = (u - u0) / (u1 - u0)
-            t = t * t * (3.0 - 2.0 * t)
+            t = smoothstep((u - u0) / (u1 - u0))
             return v0 + (v1 - v0) * t
     return keys[-1][1]
 
-def character_min_z():
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    min_z = 1.0e9
-    for obj in bpy.data.objects:
-        if obj.type != 'MESH':
-            continue
-        evaluated = obj.evaluated_get(depsgraph)
-        mesh = evaluated.to_mesh()
-        matrix = evaluated.matrix_world
-        for vertex in mesh.vertices:
-            world = matrix @ vertex.co
-            if world.z < min_z:
-                min_z = world.z
-        evaluated.to_mesh_clear()
-    return min_z
 
-def apply_pose(phase, ground_offset=0.0):
-    reset_pose()
-    sway = math.sin(phase)
-    bob = math.cos(phase * 2.0)
+def compute_shin_back_deg(knee, ankle):
+    shin = ankle - knee
+    return math.degrees(math.atan2(shin.y, max(0.01, -shin.z)))
 
-    pelvis = arm.pose.bones['pelvis']
-    pelvis_target = Vector((0.015 * sway, 0.04,
-        0.58 + 0.008 * bob + ground_offset))
-    pelvis_yaw = Quaternion((0, 0, 1), math.radians(3.0) * sway)
-    pelvis_roll = Quaternion((0, 1, 0), math.radians(1.5) * sway)
-    pelvis.matrix = (Matrix.Translation(world_to_arm(pelvis_target))
-        @ (pelvis_yaw @ pelvis_roll @ rest_world['pelvis']).to_matrix().to_4x4())
-    bpy.context.view_layer.update()
 
-    lean = Quaternion((1, 0, 0), math.radians(5))
-    torso_yaw = Quaternion((0, 0, 1), math.radians(-2.0) * sway)
-    torso_roll = Quaternion((0, 1, 0), math.radians(-1.0) * sway)
-    for bn in ['spine_01', 'spine_02', 'spine_03', 'neck_01']:
-        set_world_rotation(bn, torso_yaw @ torso_roll @ lean @ rest_world[bn])
-    head_yaw = Quaternion((0, 0, 1), math.radians(4) * sway)
-    head_pitch = Quaternion((1, 0, 0), math.radians(1.5) * bob)
-    set_world_rotation('head', head_yaw @ head_pitch @ rest_world['head'])
+def place_walk_foot(side, u):
+    """
+    Anatomically-constrained reverse-foot gait solver:
+    - Keeps internal ankle dorsiflexion <= 29 deg across every stance and swing frame.
+    - Stance (u in [0.00, 0.58]): constant-velocity sweep with Achilles heel-peel around the
+      anchored ball so toes stay flat on Z=0.
+    - Swing (u in (0.58, 1.00]): foot hangs naturally off the shin with toe-tip floor clearance.
+    """
+    s = left_side if side == "l" else -left_side
+    upper, lower, foot, ball = (
+        ("thigh_l", "calf_l", "foot_l", "ball_l")
+        if side == "l"
+        else ("thigh_r", "calf_r", "foot_r", "ball_r")
+    )
 
-    for side, upper, lower, foot in (('l', 'thigh_l', 'calf_l', 'foot_l'),
-            ('r', 'thigh_r', 'calf_r', 'foot_r')):
-        s = left_side if side == 'l' else -left_side
-        foot_phase = phase + (0.0 if side == 'l' else math.pi)
-        u = (foot_phase % (2.0 * math.pi)) / (2.0 * math.pi)
-        if u <= 0.5:
-            lift = 0.0
+    stance_end = 0.58
+    front_ball_y = -0.28
+    back_ball_y = 0.14
+    foot_x = s * 0.140
+    toe_out_deg = s * 8.0
+    q_yaw = Quaternion((0, 0, 1), math.radians(toe_out_deg))
+
+    if u <= stance_end:
+        st = u / stance_end
+        ball_y = front_ball_y + (back_ball_y - front_ball_y) * st
+        lift_z = 0.0
+        pitch_deg = sample_curve(
+            u,
+            (
+                (0.00, -4.5),  # soft midfoot/heel contact
+                (0.10, 0.0),  # flat weight acceptance
+                (0.28, 0.0),  # flat mid-stance
+                (0.45, 20.0),  # gentle heel rise
+                (0.58, 42.0),  # soft push-off on ball
+            ),
+        )
+        swing_target_dorsi = None
+    else:
+        sw = (u - stance_end) / (1.0 - stance_end)
+        sw_pos = 0.5 * (1.0 - math.cos(math.pi * (sw ** 0.94)))
+        ball_y = back_ball_y + (front_ball_y - back_ball_y) * sw_pos
+        lift_z = 0.085 * (math.sin(math.pi * sw) ** 0.85)
+        pitch_deg = 34.0
+        swing_target_dorsi = sample_curve(
+            sw,
+            (
+                (0.00, 18.0),  # smooth handoff from push-off
+                (0.22, -4.0),  # toes hang loosely down after toe-off
+                (0.52, 6.0),  # relaxed neutral swing
+                (0.80, 16.0),  # gentle leveling before touchdown
+                (1.00, 22.0),  # smooth handoff into soft landing
+            ),
+        )
+
+    toe_ground_blend = sample_curve(
+        u,
+        (
+            (0.00, 0.0),
+            (0.24, 0.0),
+            (0.30, 1.0),
+            (0.58, 1.0),
+            (0.70, 0.15),
+            (0.82, 0.0),
+            (1.00, 0.0),
+        ),
+    )
+
+    knee_world = Vector()
+    ankle_world = Vector()
+    for _ in range(3):
+        q_pitch = Quaternion((1, 0, 0), math.radians(pitch_deg))
+        q_foot_delta = q_yaw @ q_pitch
+
+        if u <= stance_end and pitch_deg < 0.0:
+            flat_ankle = Vector((foot_x, ball_y, rig.ball_rest_z)) - (
+                q_yaw @ rig.v_ball_from_ankle[side]
+            )
+            heel_world = flat_ankle + (q_yaw @ rig.v_heel_from_ankle[side])
+            heel_world.z = 0.003
+            ankle_world = heel_world - (q_foot_delta @ rig.v_heel_from_ankle[side])
         else:
-            t = (u - 0.5) / 0.5
-            lift = 0.5 * (1.0 - math.cos(2.0 * math.pi * t))
-        pitch_deg = sample_curve(u, (
-            (0.00, 0.0),    # landing: flat sole / heel down
-            (0.18, 0.0),    # early stance: stay flat
-            (0.35, 10.0),   # heel starts to rise
-            (0.50, 25.0),   # toe-off
-            (0.65, 10.0),   # swing: unload the ankle
-            (0.80, -20.0),  # swing: dorsiflex to clear the ground
-            (1.00, 0.0),    # next landing: flat
+            ball_world = Vector((foot_x, ball_y, rig.ball_rest_z + lift_z))
+            if u > stance_end:
+                ball_pitch_tmp = pitch_deg * (1.0 - toe_ground_blend)
+                q_ball_tmp = q_yaw @ Quaternion((1, 0, 0), math.radians(ball_pitch_tmp))
+                toe_tip_z = ball_world.z + (q_ball_tmp @ v_toetip_from_ball).z
+                if toe_tip_z < 0.016:
+                    ball_world.z += 0.016 - toe_tip_z
+            ankle_world = ball_world - (q_foot_delta @ rig.v_ball_from_ankle[side])
+
+        knee_pole = Vector((
+            s * 0.172,
+            min(-0.34, ball_y - 0.28),
+            0.49 + 0.05 * (lift_z / 0.085),
         ))
-        pitch_compensation = 0.055 * max(0.0, pitch_deg) / 25.0
-        foot_target = Vector((s * 0.17,
-            -0.12 - 0.14 * math.cos(2.0 * math.pi * u),
-            0.13 + pitch_compensation + 0.07 * lift
-            - 0.02 * (math.sin(math.pi * u) ** 2) + ground_offset))
-        knee_pole = Vector((s * 0.18, -0.90, 0.58 + ground_offset))
-        solve_two(upper, lower, foot, foot_target, knee_pole)
-        set_world_rotation(foot, Quaternion((1, 0, 0),
-            math.radians(pitch_deg)) @ rest_world[foot])
+        knee_world = rig.solve_two_bone(upper, lower, foot, ankle_world, knee_pole)
+        shin_deg = compute_shin_back_deg(knee_world, ankle_world)
 
-    left_arm = Vector((hand_l_side * (0.28 + 0.010 * sway),
-        -0.10 + 0.030 * math.cos(phase), 0.50 + ground_offset))
-    right_arm = Vector((hand_r_side * (0.28 - 0.010 * sway),
-        -0.10 - 0.030 * math.cos(phase), 0.50 + ground_offset))
-    solve_two('upperarm_l', 'lowerarm_l', 'hand_l', left_arm,
-        Vector((hand_l_side * 0.15, 0.30, 0.60)))
-    solve_two('upperarm_r', 'lowerarm_r', 'hand_r', right_arm,
-        Vector((hand_r_side * 0.15, 0.30, 0.60)))
-    arm.pose.bones['hand_l'].rotation_quaternion = (
-        rest_local['hand_l'] @ Quaternion((1, 0, 0),
-            math.radians(4.0) * math.cos(phase)))
-    arm.pose.bones['hand_r'].rotation_quaternion = (
-        rest_local['hand_r'] @ Quaternion((1, 0, 0),
-            math.radians(4.0) * math.cos(phase + math.pi)))
+        if u <= stance_end:
+            min_pitch = shin_deg - 29.0
+            if pitch_deg < min_pitch:
+                pitch_deg = min(52.0, min_pitch)
+        else:
+            pitch_deg = max(-8.0, min(62.0, shin_deg - swing_target_dorsi))
 
-arm.animation_data_create()
-action = bpy.data.actions.new('CoopCustomerCrouchWalk')
-arm.animation_data.action = action
-bpy.context.scene.frame_start = 1
-bpy.context.scene.frame_end = frames + 1
-bpy.context.scene.render.fps = fps
+    q_foot_delta = q_yaw @ Quaternion((1, 0, 0), math.radians(pitch_deg))
+    rig.set_world_rot(foot, q_foot_delta @ rig.rest_world_q[foot])
 
-for frame in range(1, frames + 2):
-    phase = 2.0 * math.pi * (frame - 1) / frames
-    bpy.context.scene.frame_set(frame)
-    apply_pose(phase, 0.0)
-    ground_offset = -character_min_z()
-    apply_pose(phase, ground_offset)
-    residual = character_min_z()
-    if abs(residual) > 0.001:
-        ground_offset -= residual
-        apply_pose(phase, ground_offset)
-    for pb in arm.pose.bones:
-        pb.keyframe_insert(data_path='location', frame=frame)
-        pb.keyframe_insert(data_path='rotation_quaternion', frame=frame)
-        pb.keyframe_insert(data_path='scale', frame=frame)
-
-for fc in action.fcurves:
-    for kp in fc.keyframe_points:
-        kp.interpolation = 'BEZIER'
-    fc.update()
-arm.animation_data.action = action
-
-# Static preview at frame 1 for a quick look.
-bpy.context.scene.frame_set(1)
-for pb in arm.pose.bones:
-    pb.keyframe_insert(data_path='location', frame=1)
-    pb.keyframe_insert(data_path='rotation_quaternion', frame=1)
-
-cam_data = bpy.data.cameras.new('Cam')
-cam = bpy.data.objects.new('Cam', cam_data)
-bpy.context.scene.collection.objects.link(cam)
-cam.location = (1.5, -3.4, 1.0)
-direction = Vector((0, -0.02, 0.75)) - cam.location
-cam.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
-cam_data.lens = 55
-bpy.context.scene.camera = cam
-light_data = bpy.data.lights.new('L', 'AREA')
-light = bpy.data.objects.new('L', light_data)
-bpy.context.scene.collection.objects.link(light)
-light.location = (2, 3, 3)
-light.data.energy = 900
-light.data.size = 3
-light.rotation_euler = (math.radians(50), 0, math.radians(35))
-scene = bpy.context.scene
-scene.render.engine = 'BLENDER_WORKBENCH'
-scene.render.resolution_x = 700
-scene.render.resolution_y = 900
-scene.world = bpy.data.worlds.new('W')
-scene.world.color = (0.05, 0.05, 0.05)
-scene.view_settings.view_transform = 'Standard'
-bpy.ops.wm.save_as_mainfile(filepath=out_blend)
-
-bpy.ops.object.select_all(action='DESELECT')
-arm.select_set(True)
-for o in bpy.data.objects:
-    if o.type == 'MESH':
-        o.select_set(True)
-bpy.context.view_layer.objects.active = arm
-bpy.context.scene.frame_start = 1
-bpy.context.scene.frame_end = frames + 1
-bpy.ops.export_scene.fbx(filepath=out_fbx, use_selection=True,
-    object_types={'ARMATURE', 'MESH'}, bake_anim=True,
-    bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False,
-    bake_anim_force_startend_keying=True, add_leaf_bones=False,
-    apply_scale_options='FBX_SCALE_ALL')
-print('EXPORTED', out_fbx)
+    ball_pitch_deg = 0.0 if (u <= stance_end and pitch_deg > 0.5) else pitch_deg * (1.0 - toe_ground_blend)
+    q_ball_delta = q_yaw @ Quaternion((1, 0, 0), math.radians(ball_pitch_deg))
+    rig.set_world_rot(ball, q_ball_delta @ rig.rest_world_q[ball])
+    return knee_world, ankle_world
 
 
+def apply_pose(phase):
+    rig.reset_pose()
+
+    weight_left = math.sin(phase)
+    left_fwd = math.cos(phase)
+    bob = -math.sin(2.0 * phase)
+
+    # 1. Pelvis: relaxed everyday shop crouch walk matching idle height & lean.
+    pelvis_pos = Vector((
+        left_side * 0.038 * weight_left,
+        0.070 + 0.007 * math.cos(2.0 * phase),
+        0.665 + 0.016 * bob,
+    ))
+    pelvis_q = (
+        Quaternion((0, 0, 1), math.radians(left_side * -5.0 * left_fwd))
+        @ Quaternion((0, 1, 0), math.radians(left_side * -2.0 * weight_left))
+        @ Quaternion((1, 0, 0), math.radians(17.5 - 0.8 * bob))
+    )
+    rig.set_pelvis_world(pelvis_pos, pelvis_q)
+
+    # 2. Spine: smooth forward crouch curve + gentle natural counter-yaw.
+    for bn, pitch_d, yaw_d, roll_d in (
+        ("spine_01", 9.0 + 0.4 * bob, 2.0 * left_fwd, 0.7 * weight_left),
+        ("spine_02", 8.0 + 0.5 * bob, 2.4 * left_fwd, 0.7 * weight_left),
+        ("spine_03", 3.5 + 0.4 * bob, 2.2 * left_fwd, 0.5 * weight_left),
+    ):
+        q_sp = (
+            Quaternion((0, 0, 1), math.radians(left_side * yaw_d))
+            @ Quaternion((0, 1, 0), math.radians(left_side * roll_d))
+            @ Quaternion((1, 0, 0), math.radians(pitch_d))
+        )
+        rig.add_world_rot(bn, q_sp)
+
+    # 3. Neck & Head: steady forward gaze compensating for torso bob and twist.
+    rig.add_world_rot("neck_01", Quaternion((1, 0, 0), math.radians(-12.0)))
+    head_q = Quaternion(
+        (0, 0, 1), math.radians(left_side * -0.8 * left_fwd)
+    ) @ Quaternion((1, 0, 0), math.radians(4.5 - 0.6 * bob))
+    rig.set_world_rot("head", head_q @ rig.rest_world_q["head"])
+
+    # 4. Clavicles: relaxed shoulder drop + subtle balance sway.
+    rig.add_world_rot(
+        "clavicle_l",
+        Quaternion((0, 1, 0), math.radians(left_side * 7.5))
+        @ Quaternion((0, 0, 1), math.radians(left_side * (-4.5 + 1.8 * left_fwd))),
+    )
+    rig.add_world_rot(
+        "clavicle_r",
+        Quaternion((0, 1, 0), math.radians(left_side * -7.5))
+        @ Quaternion((0, 0, 1), math.radians(left_side * (4.5 + 1.8 * left_fwd))),
+    )
+
+    # 5. Legs: anatomically-constrained reverse-foot gait solver.
+    u_l = (phase % (2.0 * math.pi)) / (2.0 * math.pi)
+    u_r = ((phase + math.pi) % (2.0 * math.pi)) / (2.0 * math.pi)
+    place_walk_foot("l", u_l)
+    place_walk_foot("r", u_r)
+
+    # 6. Arms: relaxed low-hanging everyday arms clearing outer thighs/pants with soft balance sway.
+    for side in ("l", "r"):
+        s = left_side if side == "l" else -left_side
+        lag_fwd = -math.cos(phase - 0.18) if side == "l" else math.cos(phase - 0.18)
+
+        hand_x = s * (0.304 - 0.008 * lag_fwd) + left_side * 0.024 * weight_left
+        hand_y = -0.100 - 0.075 * lag_fwd
+        hand_z = 0.610 + 0.018 * (lag_fwd * lag_fwd) + 0.014 * lag_fwd + 0.012 * bob
+
+        elbow_pole = Vector((
+            s * 0.36 + left_side * 0.02 * weight_left,
+            0.28 - 0.04 * lag_fwd,
+            0.73 + 0.015 * bob,
+        ))
+        rig.solve_two_bone(
+            "upperarm_" + side,
+            "lowerarm_" + side,
+            "hand_" + side,
+            Vector((hand_x, hand_y, hand_z)),
+            elbow_pole,
+        )
+
+        rig.orient_hand_world(
+            "hand_" + side,
+            finger_dir_world=Vector((0.0, -0.50 - 0.08 * lag_fwd, -0.86 + 0.08 * lag_fwd)),
+            palm_normal_world=Vector((-s * 0.90, 0.12, -0.42)),
+            side=side,
+        )
+        rig.curl_fingers_relaxed(side, 0.95)
 
 
-
-
-
-
-
-
-
-
-
+rig.bake_and_export("CoopCustomerCrouchWalk", frames, fps, apply_pose, out_fbx, out_blend)
