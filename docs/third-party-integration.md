@@ -454,6 +454,7 @@ foreach (ICoopPeer peer in Context.Peers) // the other players
 | Read this player and the host | `Context.Self`, `Context.Host` |
 | Read the other players | `Context.Peers` |
 | Read the full roster, including this player | `Context.Players` |
+| React when the roster changes (joins, leaves, renames) | `Context.PlayersChanged` |
 | Get the player behind a peer | `peer.Player` (a `PlayerRef`) |
 
 On a client, `peer.Send` only works when the peer is the host. On the host, it works for any peer.
@@ -467,7 +468,7 @@ same instance stays alive for the rest of the session and updates in place. Read
 directly instead of copying them into your own snapshot:
 
 ```csharp
-PlayerState self = Context.Self.Player.State;
+PlayerState self = Context.Self?.Player?.State;
 if (self != null)
 {
     CoopLog.Info("I am at " + self.Position + ", crouching: " + self.Crouching);
@@ -488,9 +489,12 @@ foreach (PlayerRef player in Context.Players)
 ```
 
 `State` works on both host and client for every player in `Context.Players`, including players
-on another client; the host relays their samples. `Position` is the player's body, not the camera.
-`CameraPosition` and `CameraRotation` are the player's view, which is useful for aiming or
-proximity features.
+on another client; the host relays their samples. Subscribe to `Context.PlayersChanged` (on the
+Unity main thread) to react when any player joins, leaves, or updates their display name instead
+of polling `Context.Players` — on a client in a 3+ player session, `[OnClientJoined]` and
+`[OnClientDisconnected]` only fire for the host connection. `Position` is the player's body, not
+the camera. `CameraPosition` and `CameraRotation` are the player's view, which is useful for
+aiming or proximity features.
 
 | Field | Meaning |
 | --- | --- |
@@ -499,11 +503,11 @@ proximity features.
 | `Speed` | Horizontal movement speed reported by the sender |
 | `Crouching` | The game's crouch stance flag |
 | `Hold` | `None`, `Box`, `Items`, `Cards`, or `CardAlbum` |
-| `HeldItemTypes` | Product types in a held box, or every hand-held item type |
+| `HeldItemTypes` | Product type in a held item box (`EItemType.None` when empty or unavailable on this build), empty for a furniture box, or every hand-held item type |
 | `IsHoldingBigBox` | Whether a held box is the large size |
-| `HeldCards`, `HeldCardCount` | Cards fanned in the player's hand; the card values are snapshots |
-| `IsFemale`, `ModelIndex`, `CustomizationJson` | The player's current appearance |
-| `Age` | How long ago the last presence sample arrived (zero for yourself) |
+| `HeldCards` | Cards fanned in the player's hand (`HeldCards.Count` for the count; treat entries as read-only snapshots) |
+| `IsFemale`, `ModelIndex` | The player's current body gender and model index |
+| `Age` | How long ago the last presence sample arrived (zero for yourself or when unavailable) |
 | `IsAvailable` | False once the player leaves or the session ends; a cached instance stops being current |
 
 An item from a content pack this PC does not have arrives as `EItemType.None`, matching what the
@@ -511,12 +515,13 @@ avatar can render locally.
 
 The value is read-only and must be read on the Unity main thread. If you keep a
 `PlayerState` instance, check `IsAvailable` before acting on it; `PlayerRef.State` returns null
-once the player leaves. Change the world through the
-normal game path or a co-op action, not by writing into this object. `PlayerRef` instances
-themselves are canonical for the session: the
-roster, `peer.Player`, and a `PlayerRef` decoded from a DTO all resolve to the same instance for
-the same player. A `PlayerRef` in a DTO is still a sender-supplied reference, not authentication;
-use `CoopMessageContext.Peer` for the sender.
+once the player leaves or the session ends. Change the world through the normal game path or a
+co-op action, not by writing into this object or mutating `CardData` entries in `HeldCards`.
+`PlayerRef` instances themselves are canonical for every player known to the session: the roster,
+`peer.Player`, and a `PlayerRef` decoded from a DTO all resolve to the same instance for the same
+player, and a reference kept past a session end never matches players in a later session. A
+`PlayerRef` in a DTO is still a sender-supplied reference, not authentication; use
+`CoopMessageContext.Peer` for the sender.
 
 ## 8. Identity and message rules
 
@@ -565,7 +570,7 @@ Register once at plugin load and treat it as process-lifetime. Do not dispose th
 
 - Both peers need the same CardShopCoop and mod versions. A mismatch refuses the join.
 - `CoopApi.ApiVersion` is the version of the public API your mod was built against. It is separate
-  from the CardShopCoop release version. CardShopCoop 2.3.0 ships API `2.3.0`.
+  from the CardShopCoop release version. CardShopCoop 2.4.0 ships API `2.4.0`.
 - A mod built against an older Action API must be rebuilt. The old connection-id send calls, action
   keys, and `OnApply` hook are gone.
 - Call the API on the Unity main thread.
@@ -604,6 +609,7 @@ Register once at plugin load and treat it as process-lifetime. Do not dispose th
 | Send to one peer | `peer.Send(msg)` |
 | Read this player, the host, and the other players | `Context.Self`, `Context.Host`, `Context.Peers` |
 | Read the full player roster, including this player | `Context.Players` |
+| React when any player joins, leaves, or renames | `Context.PlayersChanged` |
 | Read a player's position, camera, crouch, hold, or appearance | `player.State` (`PlayerState`, null until available) |
 | Run code when a peer joins | `[OnClientJoined]`, `[OnFullyJoined]` |
 | Log | `CoopLog.Info/Warn/Error` |

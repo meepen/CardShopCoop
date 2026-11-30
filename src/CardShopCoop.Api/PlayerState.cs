@@ -58,6 +58,11 @@ namespace CardShopCoop.Api
             get; set;
         }
 
+        internal bool HasModel
+        {
+            get; set;
+        }
+
         internal byte HoldByte
         {
             get; set;
@@ -133,8 +138,10 @@ namespace CardShopCoop.Api
         }
 
         /// <summary>
-        /// Item types in the player's hold. For a box this contains the box's product type; for
-        /// hand-held items it contains every carried item type; otherwise it is empty.
+        /// Item types in the player's hold. For an item packaging box this contains its product
+        /// type (<see cref="EItemType.None"/> when the box is empty or its product is unavailable
+        /// on this build); for a furniture box it is empty; for hand-held items it contains every
+        /// carried item type; otherwise it is empty.
         /// </summary>
         public IReadOnlyList<EItemType> HeldItemTypes
         {
@@ -142,19 +149,14 @@ namespace CardShopCoop.Api
         } = NoItems;
 
         /// <summary>
-        /// Cards currently fanned in the player's hand. These are snapshots: changing a value does
-        /// not change the session.
+        /// Cards currently fanned in the player's hand. The list is never null and contains no
+        /// null entries; treat the card objects as read-only snapshots (do not mutate them in
+        /// place).
         /// </summary>
         public IReadOnlyList<CardData> HeldCards
         {
             get; internal set;
         } = NoCards;
-
-        /// <summary>The number of cards in the player's hand.</summary>
-        public int HeldCardCount
-        {
-            get; internal set;
-        }
 
         /// <summary>True when the player's appearance is female.</summary>
         public bool IsFemale
@@ -168,21 +170,15 @@ namespace CardShopCoop.Api
             get; internal set;
         }
 
-        /// <summary>The player's serialized character customization, or null when unknown.</summary>
-        public string CustomizationJson
-        {
-            get; internal set;
-        }
-
         /// <summary>
         /// Time since this player's most recent presence sample arrived. Zero for the local player
-        /// and for players whose state has not been received yet.
+        /// and while <see cref="IsAvailable"/> is false.
         /// </summary>
         public TimeSpan Age
         {
             get
             {
-                if (IsLocal || Receipt == 0)
+                if (IsLocal || !HasState || Receipt == 0)
                 {
                     return TimeSpan.Zero;
                 }
@@ -226,37 +222,64 @@ namespace CardShopCoop.Api
             var holdState = ToHoldState(hold);
             HoldByte = hold;
             Hold = holdState;
-            RawHoldTypes = holdTypes == null ? null : CopyInts(holdTypes);
-            RawHoldCards = holdCards == null ? null : CopyCards(holdCards);
-            IsHoldingBigBox = holdState == PlayerHoldState.Box && holdTypes != null
-                && holdTypes.Count > BoxIsBigIndex && holdTypes[BoxIsBigIndex] != 0;
-            HeldItemTypes = Array.AsReadOnly(BuildHeldItemTypes(holdState, RawHoldTypes));
-            HeldCards = holdState == PlayerHoldState.Cards && holdCards != null
-                ? Array.AsReadOnly(CopyCards(holdCards))
-                : NoCards;
-            HeldCardCount = holdState == PlayerHoldState.Cards && holdCards != null
-                ? holdCards.Count
-                : 0;
+
+            if (holdState is PlayerHoldState.Box or PlayerHoldState.Items
+                && holdTypes != null && holdTypes.Count > 0)
+            {
+                RawHoldTypes = CopyInts(holdTypes);
+            }
+            else
+            {
+                RawHoldTypes = null;
+            }
+
+            IsHoldingBigBox = holdState == PlayerHoldState.Box && RawHoldTypes != null
+                && RawHoldTypes.Length > BoxIsBigIndex && RawHoldTypes[BoxIsBigIndex] != 0;
+
+            var heldItems = BuildHeldItemTypes(holdState, RawHoldTypes);
+            HeldItemTypes = heldItems.Length == 0 ? NoItems : Array.AsReadOnly(heldItems);
+
+            if (holdState == PlayerHoldState.Cards && holdCards != null && holdCards.Count > 0)
+            {
+                var rawCards = CopyNonNullCards(holdCards);
+                RawHoldCards = rawCards.Length == 0 ? null : rawCards;
+                // Keep a separate public snapshot array so a caller mutating CardData in place
+                // cannot corrupt the internal RawHoldCards used for change detection and baselines.
+                HeldCards = rawCards.Length == 0 ? NoCards : Array.AsReadOnly(CopyNonNullCards(rawCards));
+            }
+            else
+            {
+                RawHoldCards = null;
+                HeldCards = NoCards;
+            }
+
             HasHold = true;
         }
 
-        internal void SetModel(bool female, int modelIndex, string customizationJson)
+        internal void SetModel(bool female, int modelIndex)
         {
             IsFemale = female;
             ModelIndex = modelIndex;
-            CustomizationJson = customizationJson;
+            HasModel = true;
         }
 
         internal void ClearModel()
         {
             IsFemale = false;
             ModelIndex = 0;
-            CustomizationJson = null;
+            HasModel = false;
         }
 
         internal void MarkUnavailable()
         {
             HasState = false;
+            Receipt = 0;
+            Position = default(Vector3);
+            Yaw = 0f;
+            CameraPosition = default(Vector3);
+            CameraRotation = Quaternion.identity;
+            Speed = 0f;
+            Crouching = false;
             ClearHold();
             ClearModel();
         }
@@ -271,7 +294,6 @@ namespace CardShopCoop.Api
             RawHoldCards = null;
             HeldItemTypes = NoItems;
             HeldCards = NoCards;
-            HeldCardCount = 0;
         }
 
         private static PlayerHoldState ToHoldState(byte hold)
@@ -332,18 +354,34 @@ namespace CardShopCoop.Api
             return copy;
         }
 
-        private static CardData[] CopyCards(IReadOnlyList<CardData> values)
+        private static CardData[] CopyNonNullCards(IReadOnlyList<CardData> values)
         {
-            var copy = new CardData[values.Count];
-            for (var i = 0; i < copy.Length; i++)
+            var count = 0;
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (values[i] != null)
+                {
+                    count++;
+                }
+            }
+
+            if (count == 0)
+            {
+                return Array.Empty<CardData>();
+            }
+
+            var copy = new CardData[count];
+            var index = 0;
+            for (var i = 0; i < values.Count; i++)
             {
                 if (values[i] == null)
                 {
                     continue;
                 }
 
-                copy[i] = new CardData();
-                copy[i].CopyData(values[i]);
+                var card = new CardData();
+                card.CopyData(values[i]);
+                copy[index++] = card;
             }
 
             return copy;

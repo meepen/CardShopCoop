@@ -112,6 +112,13 @@ namespace CardShopCoop.Api
         }
 
         /// <summary>
+        /// Raised on the Unity main thread whenever the session's <see cref="Players"/> roster
+        /// changes (a player joins, leaves, or updates their display name). Works on both host
+        /// and client, including other clients in a multi-player session.
+        /// </summary>
+        event Action PlayersChanged;
+
+        /// <summary>
         /// The live state of one session player, or null outside a session, before that player has
         /// a first state sample, or after the player leaves. The returned instance is stable for
         /// the session and updates in place; use <see cref="PlayerState.Age"/> to judge how stale

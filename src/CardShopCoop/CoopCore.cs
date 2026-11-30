@@ -1988,6 +1988,7 @@ namespace CardShopCoop
                 finally
                 {
                     TearDownTransport();
+                    _liveRuntimeContext?.ClearEventSubscribers();
                     _liveRuntimeContext = null;
                 }
             }
@@ -1995,6 +1996,7 @@ namespace CardShopCoop
             SaveTransferApi.ClearBorrowedWorldIfSafe(InGameLevel());
             SaveTransferRuntimeReset();
             PresenceApi.ClearPeerNames();
+            PeerHandle.ClearCaches();
             _peerBuilds.Clear();
             HudApi.Clear();
             CatalogIdMap.Clear();

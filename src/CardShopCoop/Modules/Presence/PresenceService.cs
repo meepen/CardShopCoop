@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using CardShopCoop.Runtime;
 using HarmonyLib;
 using UnityEngine;
@@ -14,22 +13,18 @@ namespace CardShopCoop.Modules.Presence
     internal sealed class PresenceService
     {
         private const int ModelHistoryLimit = 30;
-        private static readonly FieldInfo HoldItemsField =
-            AccessTools.Field(typeof(InteractionPlayerController), "m_HoldItemList");
-        private static readonly FieldInfo HoldCardsField =
-            AccessTools.Field(typeof(InteractionPlayerController), "m_CurrentHoldingCard3dList");
-        private static readonly FieldInfo ViewAlbumField =
-            AccessTools.Field(typeof(InteractionPlayerController), "m_IsViewCardAlbumMode");
-        private static readonly FieldInfo ActiveSprayField =
-            AccessTools.Field(typeof(InteractionPlayerController), "m_CurrentHoldSprayItem");
-        private static readonly FieldInfo HoldingBoxField =
-            AccessTools.Field(typeof(InteractionPlayerController), "m_CurrentHoldingBox");
-        private static readonly FieldInfo HoldingItemBoxField =
-            AccessTools.Field(typeof(InteractionPlayerController), "m_CurrentHoldingItemBox");
-        private static readonly FieldInfo ItemBoxBigField =
-            AccessTools.Field(typeof(InteractablePackagingBox_Item), "m_IsBigBox");
-        private static readonly FieldInfo ItemBoxTypeField =
-            AccessTools.Field(typeof(InteractablePackagingBox_Item), "m_ItemType");
+        private static readonly AccessTools.FieldRef<InteractionPlayerController, List<Item>> HoldItemsRef =
+            TryCreateFieldRef<InteractionPlayerController, List<Item>>("m_HoldItemList");
+        private static readonly AccessTools.FieldRef<InteractionPlayerController, List<InteractableCard3d>> HoldCardsRef =
+            TryCreateFieldRef<InteractionPlayerController, List<InteractableCard3d>>("m_CurrentHoldingCard3dList");
+        private static readonly AccessTools.FieldRef<InteractionPlayerController, bool> ViewAlbumRef =
+            TryCreateFieldRef<InteractionPlayerController, bool>("m_IsViewCardAlbumMode");
+        private static readonly AccessTools.FieldRef<InteractionPlayerController, Item> ActiveSprayRef =
+            TryCreateFieldRef<InteractionPlayerController, Item>("m_CurrentHoldSprayItem");
+        private static readonly AccessTools.FieldRef<InteractionPlayerController, InteractablePackagingBox> HoldingBoxRef =
+            TryCreateFieldRef<InteractionPlayerController, InteractablePackagingBox>("m_CurrentHoldingBox");
+        private static readonly AccessTools.FieldRef<InteractionPlayerController, InteractablePackagingBox_Item> HoldingItemBoxRef =
+            TryCreateFieldRef<InteractionPlayerController, InteractablePackagingBox_Item>("m_CurrentHoldingItemBox");
 
         private readonly CoopRuntimeContext _context;
         private readonly PresenceStateMessage _localState = new();
@@ -38,6 +33,8 @@ namespace CardShopCoop.Modules.Presence
         private readonly List<int> _lastHoldTypes = new();
         private readonly List<CardData> _lastHoldCards = new();
         private int _lastHoldKind = -1;
+        private int _lastHoldComputedFrame = -1;
+        private byte _lastComputedHoldKind;
         private readonly List<PresenceModelEntry> _undo = new();
         private readonly List<PresenceModelEntry> _redo = new();
         private readonly PresenceAvatarRenderer _renderer = new();
@@ -150,7 +147,13 @@ namespace CardShopCoop.Modules.Presence
             var cameraPosition = camera != null ? camera.position : position;
             var cameraRotation = camera != null ? camera.rotation : Quaternion.Euler(0f, yaw, 0f);
             var speed = 0f;
-            if (_hasLastStatePosition)
+            if (_ipc != null && _ipc.m_WalkerCtrl != null)
+            {
+                var velocity = _ipc.m_WalkerCtrl.GetMovementVelocity();
+                velocity.y = 0f;
+                speed = Mathf.Clamp(velocity.magnitude, 0f, 6f);
+            }
+            else if (_hasLastStatePosition)
             {
                 var elapsed = Mathf.Max(0.0001f, now - _lastStateTime);
                 var delta = position - _lastStatePosition;
@@ -186,6 +189,7 @@ namespace CardShopCoop.Modules.Presence
         internal void InvalidateLocalHold()
         {
             _lastHoldKind = -1;
+            _lastHoldComputedFrame = -1;
         }
 
         /// <summary>Returns the local hold appearance only when it differs from the last one
@@ -194,7 +198,7 @@ namespace CardShopCoop.Modules.Presence
         internal bool TryConsumeLocalHoldChange(out PresenceHoldMessage hold)
         {
             hold = null;
-            var kind = ComputeHoldState();
+            var kind = GetCurrentHoldState();
             if (!LocalHoldChanged(kind))
             {
                 return false;
@@ -405,10 +409,16 @@ namespace CardShopCoop.Modules.Presence
             var state = GetOrCreatePlayerState(playerId);
             state.SetLocalState(message.Position, message.Yaw, message.CameraPosition,
                 message.CameraRotation, message.Speed, message.Crouching);
-            if (_localModelReady && _localModel != null)
+            if (!_localModelReady)
             {
-                state.SetModel(_localModel.Female, _localModel.ModelIndex,
-                    _localModel.CustomizationJson);
+                EnsureLocalModel(buildEditor: false);
+            }
+
+            if (_localModelReady && _localModel != null
+                && (!state.HasModel || state.IsFemale != _localModel.Female
+                    || state.ModelIndex != _localModel.ModelIndex))
+            {
+                state.SetModel(_localModel.Female, _localModel.ModelIndex);
             }
         }
 
@@ -439,7 +449,7 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            ApplyLocalHold(ComputeHoldState());
+            ApplyLocalHold(GetCurrentHoldState());
         }
 
         private void ApplyLocalHold(byte kind)
@@ -479,8 +489,7 @@ namespace CardShopCoop.Modules.Presence
             var playerId = LocalPlayerId;
             if (playerId >= 0)
             {
-                GetOrCreatePlayerState(playerId).SetModel(model.Female, model.ModelIndex,
-                    model.CustomizationJson);
+                GetOrCreatePlayerState(playerId).SetModel(model.Female, model.ModelIndex);
             }
         }
 
@@ -495,8 +504,7 @@ namespace CardShopCoop.Modules.Presence
             }
 
             var avatarId = PresenceAvatarIds.ForPlayer(playerId);
-            GetOrCreatePlayerState(playerId).SetModel(model.Female, model.ModelIndex,
-                model.CustomizationJson);
+            GetOrCreatePlayerState(playerId).SetModel(model.Female, model.ModelIndex);
             CoopPlugin.Log.LogInfo("appearance for avatar " + avatarId + ": "
                 + (model.Female ? "female" : "male") + " " + model.ModelIndex
                 + " customization=" + (model.CustomizationJson?.Length ?? 0) + " bytes");
@@ -1041,6 +1049,7 @@ namespace CardShopCoop.Modules.Presence
             _ipc = null;
             _playerTransform = null;
             _cameraTransform = null;
+            _lastHoldComputedFrame = -1;
             ModelChanged = null;
         }
 
@@ -1152,6 +1161,35 @@ namespace CardShopCoop.Modules.Presence
                 };
         }
 
+        private static AccessTools.FieldRef<TInstance, TField> TryCreateFieldRef<TInstance, TField>(
+            string fieldName)
+        {
+            try
+            {
+                return AccessTools.FieldRefAccess<TInstance, TField>(fieldName);
+            }
+            catch (Exception error)
+            {
+                CoopLog.Swallow(error);
+                return null;
+            }
+        }
+
+        /// <summary>Returns this frame's local hold state, computing it once per frame so Tick
+        /// and TryConsumeLocalHoldChange share the same scan.</summary>
+        private byte GetCurrentHoldState()
+        {
+            var frame = Time.frameCount;
+            if (_lastHoldComputedFrame == frame)
+            {
+                return _lastComputedHoldKind;
+            }
+
+            _lastComputedHoldKind = ComputeHoldState();
+            _lastHoldComputedFrame = frame;
+            return _lastComputedHoldKind;
+        }
+
         private byte ComputeHoldState()
         {
             _holdTypes.Clear();
@@ -1164,7 +1202,8 @@ namespace CardShopCoop.Modules.Presence
             try
             {
                 var active = AppendActiveHeldItem();
-                if (HoldItemsField?.GetValue(_ipc) is List<Item> items && items.Count > 0)
+                var items = HoldItemsRef != null ? HoldItemsRef(_ipc) : null;
+                if (items != null && items.Count > 0)
                 {
                     for (var i = 0; i < items.Count; i++)
                     {
@@ -1174,34 +1213,31 @@ namespace CardShopCoop.Modules.Presence
                         }
                     }
 
-                    if (!active)
-                    {
-                        AppendActiveHeldItem();
-                    }
-
                     return (byte)PlayerHoldState.Items;
                 }
 
-                if (AppendActiveHeldItem())
+                if (active)
                 {
                     return (byte)PlayerHoldState.Items;
                 }
 
-                if (HoldingBoxField?.GetValue(_ipc) != null || HoldingItemBoxField?.GetValue(_ipc) != null)
+                var holdingBox = HoldingBoxRef != null ? HoldingBoxRef(_ipc) : null;
+                var holdingItemBox = HoldingItemBoxRef != null ? HoldingItemBoxRef(_ipc) : null;
+                if (holdingBox != null || holdingItemBox != null)
                 {
-                    var box = HoldingItemBoxField?.GetValue(_ipc);
-                    if (box != null && ItemBoxTypeField?.GetValue(box) is EItemType itemType)
+                    if (holdingItemBox != null)
                     {
                         // Box payload layout: [isBigBox flag, product type]. PlayerState reads the
                         // same two slots when it derives IsHoldingBigBox and HeldItemTypes.
-                        _holdTypes.Add(ItemBoxBigField?.GetValue(box) is bool big && big ? 1 : 0);
-                        _holdTypes.Add((int)itemType);
+                        _holdTypes.Add(holdingItemBox.m_IsBigBox ? 1 : 0);
+                        _holdTypes.Add((int)holdingItemBox.GetItemType());
                     }
 
                     return (byte)PlayerHoldState.Box;
                 }
 
-                if (HoldCardsField?.GetValue(_ipc) is List<InteractableCard3d> cards && cards.Count > 0)
+                var cards = HoldCardsRef != null ? HoldCardsRef(_ipc) : null;
+                if (cards != null && cards.Count > 0)
                 {
                     for (var i = 0; i < cards.Count; i++)
                     {
@@ -1218,7 +1254,7 @@ namespace CardShopCoop.Modules.Presence
                     }
                 }
 
-                if (ViewAlbumField?.GetValue(_ipc) is bool album && album)
+                if (ViewAlbumRef != null && ViewAlbumRef(_ipc))
                 {
                     return (byte)PlayerHoldState.CardAlbum;
                 }
@@ -1233,7 +1269,7 @@ namespace CardShopCoop.Modules.Presence
 
         private bool AppendActiveHeldItem()
         {
-            var active = ActiveSprayField?.GetValue(_ipc) as Item;
+            var active = ActiveSprayRef != null ? ActiveSprayRef(_ipc) : null;
             if (active == null)
             {
                 return false;

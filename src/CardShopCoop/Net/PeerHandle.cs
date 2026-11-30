@@ -12,15 +12,26 @@ namespace CardShopCoop.Net
     /// </summary>
     internal sealed class PeerHandle : ICoopPeer
     {
+        private static PeerHandle _cachedSelf;
+        private static CoopRole _cachedSelfRole;
+        private static int _cachedSelfId = int.MinValue;
+        private static int _cachedSelfGeneration = -1;
+
+        private static PeerHandle _cachedClientHostPlaceholder;
+        private static int _cachedClientHostGeneration = -1;
+
         private readonly PeerConnection _connection;
         private readonly int _canonicalId;
+        private readonly int _sessionGeneration;
         private readonly bool _isHost;
         private readonly bool _isSelf;
 
-        private PeerHandle(PeerConnection connection, int canonicalId, bool isHost, bool isSelf)
+        private PeerHandle(PeerConnection connection, int canonicalId, int sessionGeneration,
+            bool isHost, bool isSelf)
         {
             _connection = connection;
             _canonicalId = canonicalId;
+            _sessionGeneration = sessionGeneration;
             _isHost = isHost;
             _isSelf = isSelf;
         }
@@ -32,22 +43,71 @@ namespace CardShopCoop.Net
         public string Name => ResolveName(_connection, _canonicalId, IsHost, IsSelf);
 
         public ConnectionState State
-            => _connection?.State ?? ConnectionState.FullyJoined;
+        {
+            get
+            {
+                if (_connection != null)
+                {
+                    return _connection.State;
+                }
+
+                if (_isSelf)
+                {
+                    if (CoopCore.Role == CoopRole.Host)
+                    {
+                        return ConnectionState.FullyJoined;
+                    }
+
+                    if (CoopCore.Role == CoopRole.Client)
+                    {
+                        return FindConnection(1)?.State ?? ConnectionState.Connected;
+                    }
+
+                    return ConnectionState.Disconnected;
+                }
+
+                return _isHost && CoopCore.Role == CoopRole.Client
+                    ? FindConnection(1)?.State ?? ConnectionState.Connected
+                    : ConnectionState.Disconnected;
+            }
+        }
 
         public bool IsHost => _connection != null ? _connection.IsHost : _isHost;
 
         public bool IsSelf => _connection != null ? _connection.IsSelf : _isSelf;
 
         public PlayerRef Player
-            => _connection?.Player
-                ?? PresenceApi.ResolvePlayerRef(_canonicalId)
-                ?? PresenceApi.GetOrCreatePlayerRef(_canonicalId, Name);
+        {
+            get
+            {
+                if (_canonicalId < 0 || CoopCore.Role == CoopRole.None
+                    || !CoopCore.IsSessionGeneration(_sessionGeneration))
+                {
+                    return null;
+                }
+
+                return _connection?.Player
+                    ?? PresenceApi.ResolvePlayerRef(_canonicalId)
+                    ?? PresenceApi.GetOrCreatePlayerRef(_canonicalId, Name);
+            }
+        }
 
         public void Send(INetMessage message)
         {
             var core = CoopCore.Instance ?? throw new InvalidOperationException(
                 "Cannot send to a co-op peer because the co-op core is not running.");
             core.SendMessage(this, message);
+        }
+
+        /// <summary>Clears cached local handles when a session ends.</summary>
+        internal static void ClearCaches()
+        {
+            _cachedSelf = null;
+            _cachedSelfRole = CoopRole.None;
+            _cachedSelfId = int.MinValue;
+            _cachedSelfGeneration = -1;
+            _cachedClientHostPlaceholder = null;
+            _cachedClientHostGeneration = -1;
         }
 
         /// <summary>
@@ -81,6 +141,16 @@ namespace CardShopCoop.Net
                     "Cannot send to a co-op peer because the co-op core is not running.");
                 core.SendMessage(connection, message);
             };
+            if (connection.CachedHandle is not PeerHandle existing
+                || existing._canonicalId != canonicalId
+                || existing._isHost != isHost
+                || existing._isSelf != isSelf
+                || !CoopCore.IsSessionGeneration(existing._sessionGeneration))
+            {
+                connection.CachedHandle = new PeerHandle(connection, canonicalId,
+                    CoopCore.SessionGeneration, isHost, isSelf);
+            }
+
             return connection;
         }
 
@@ -110,7 +180,8 @@ namespace CardShopCoop.Net
         }
 
         /// <summary>Wraps a live transport connection. On a client the host link is connection 1
-        /// locally but player 0 canonically.</summary>
+        /// locally but player 0 canonically. Returns the cached handle for that connection once
+        /// bound so per-message and per-frame reads do not allocate or re-query the roster.</summary>
         internal static PeerHandle ForConnection(PeerConnection connection)
         {
             if (connection == null)
@@ -118,35 +189,77 @@ namespace CardShopCoop.Net
                 return null;
             }
 
-            BindIdentity(connection);
-            return new PeerHandle(connection, CanonicalIdFor(connection), connection.IsHost, false);
-        }
-
-        /// <summary>This machine's player handle. The host has no connection object for itself;
-        /// a client's own player id is the one the host assigned at join.</summary>
-        internal static PeerHandle Self()
-        {
-            if (CoopCore.Role == CoopRole.Host)
+            if (connection.CachedHandle is PeerHandle cached
+                && CoopCore.IsSessionGeneration(cached._sessionGeneration))
             {
-                return new PeerHandle(null, 0, true, true);
+                return cached;
             }
 
-            // Do not fall back to canonical 0: that is the host, and a client that has not
-            // received Welcome.SelfId yet must not report the host as itself. Player stays null
+            BindIdentity(connection);
+            return connection.CachedHandle as PeerHandle;
+        }
+
+        /// <summary>This machine's player handle, or null outside a session. The host has no
+        /// connection object for itself; a client's own player id is the one the host assigned
+        /// at join.</summary>
+        internal static PeerHandle Self()
+        {
+            var role = CoopCore.Role;
+            if (role == CoopRole.None)
+            {
+                return null;
+            }
+
+            var generation = CoopCore.SessionGeneration;
+            var id = role == CoopRole.Host ? 0 : CoopCore.LocalConnectionId;
+            if (_cachedSelf != null
+                && _cachedSelfRole == role
+                && _cachedSelfId == id
+                && _cachedSelfGeneration == generation)
+            {
+                return _cachedSelf;
+            }
+
+            // Do not fall back to canonical 0 on a client: that is the host, and a client that has
+            // not received Welcome.SelfId yet must not report the host as itself. Player stays null
             // until the transport assigns the real canonical id.
-            return new PeerHandle(null, CoopCore.LocalConnectionId, false, true);
+            _cachedSelf = new PeerHandle(null, id, generation, role == CoopRole.Host, true);
+            _cachedSelfRole = role;
+            _cachedSelfId = id;
+            _cachedSelfGeneration = generation;
+            return _cachedSelf;
         }
 
         /// <summary>The host's player handle: self on the host, the connection-1 peer on a
-        /// client.</summary>
+        /// client, or null outside a session.</summary>
         internal static PeerHandle Host()
         {
-            if (CoopCore.Role == CoopRole.Host)
+            var role = CoopCore.Role;
+            if (role == CoopRole.None)
+            {
+                return null;
+            }
+
+            if (role == CoopRole.Host)
             {
                 return Self();
             }
 
-            return ForConnection(FindConnection(1)) ?? new PeerHandle(null, 0, true, false);
+            var live = ForConnection(FindConnection(1));
+            if (live != null)
+            {
+                return live;
+            }
+
+            var generation = CoopCore.SessionGeneration;
+            if (_cachedClientHostPlaceholder == null
+                || _cachedClientHostGeneration != generation)
+            {
+                _cachedClientHostPlaceholder = new PeerHandle(null, 0, generation, true, false);
+                _cachedClientHostGeneration = generation;
+            }
+
+            return _cachedClientHostPlaceholder;
         }
 
         private static PeerConnection FindConnection(int id)
@@ -170,12 +283,26 @@ namespace CardShopCoop.Net
         }
 
         public override bool Equals(object obj)
-            => obj is PeerHandle other
-                && other._canonicalId == _canonicalId
-                && other._isSelf == _isSelf
-                && other._isHost == _isHost;
+        {
+            if (obj is PeerHandle other)
+            {
+                return other._canonicalId == _canonicalId
+                    && other._sessionGeneration == _sessionGeneration
+                    && other._isSelf == _isSelf
+                    && other._isHost == _isHost;
+            }
 
-        public override int GetHashCode() => _canonicalId;
+            if (obj is PeerConnection connection)
+            {
+                return ReferenceEquals(_connection, connection)
+                    || (connection.CachedHandle is PeerHandle handle && Equals(handle));
+            }
+
+            return false;
+        }
+
+        public override int GetHashCode()
+            => unchecked((_canonicalId * 397) ^ _sessionGeneration);
 
         public override string ToString() => Name;
     }

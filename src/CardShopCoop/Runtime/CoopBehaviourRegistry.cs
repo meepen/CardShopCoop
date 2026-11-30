@@ -546,8 +546,28 @@ namespace CardShopCoop.Runtime
             }
             List<Exception> errors = null;
             var targets = _behaviours.ToArray();
+            object[] peerHandleArgs = null;
+            var firstConnection = args != null && args.Length > 0
+                ? args[0] as PeerConnection
+                : null;
             foreach (var method in methods)
             {
+                // Lifecycle handlers declared with the public ICoopPeer parameter receive the
+                // cached PeerHandle (the same object as Context.Peers and CoopMessageContext.Peer)
+                // so Equals/Dictionary lookups match across every public API surface.
+                var callArgs = args;
+                if (firstConnection != null
+                    && method.GetParameters()[0].ParameterType == typeof(ICoopPeer))
+                {
+                    if (peerHandleArgs == null)
+                    {
+                        peerHandleArgs = (object[])args.Clone();
+                        peerHandleArgs[0] = PeerHandle.ForConnection(firstConnection);
+                    }
+
+                    callArgs = peerHandleArgs;
+                }
+
                 // One invocation per matching instance. Deduplicating methods keeps a shared base
                 // method from firing twice on the same instance, and iterating all instances (not
                 // FirstOrDefault) means siblings that inherit it each get their turn.
@@ -564,7 +584,7 @@ namespace CardShopCoop.Runtime
 
                     try
                     {
-                        method.Invoke(entry.Behaviour, args);
+                        method.Invoke(entry.Behaviour, callArgs);
                     }
                     catch (Exception error)
                     {

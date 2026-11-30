@@ -772,9 +772,16 @@ namespace CardShopCoop.Modules.World
         }
 
         /// <summary>This machine's roster identity, used as the host-side holder of a local hold.</summary>
-        private static PlayerRef LocalPlayer => PeerHandle.Self().Player;
+        private static PlayerRef LocalPlayer => PeerHandle.Self()?.Player;
 
-        private void SendToHost(INetMessage message) => _send(PeerHandle.Host(), message);
+        private void SendToHost(INetMessage message)
+        {
+            var host = PeerHandle.Host();
+            if (host != null)
+            {
+                _send(host, message);
+            }
+        }
 
         private static bool IsLocalMover(PlayerRef mover) => mover != null && mover.IsSelf;
 

@@ -51,11 +51,12 @@ host assigned. The sender's name snapshot travels with the id; `IsHost` is deriv
 addresses players as `ICoopPeer` objects (`Name`, `IsHost`, `IsSelf`, `Player`); there are no
 connection ids for players, and the transport `PeerConnection` type is internal. Live state is
 attached to the identity, not serialized into it: `PresenceApi` keeps one canonical
-`PlayerRef` per host-canonical id, and that ref's `State` (`PlayerState`, null until a sample
-exists) is updated in place. A ref decoded from a DTO resolves to the same instance as the
-roster entry once the roster knows that id; an id the session does not know stays a standalone
-reference and never enters the canonical table. The identity and its state are stable for the
-whole session.
+`PlayerRef` per host-canonical id, stamped with the session generation so a reference kept past a
+session end never matches or reads state from a later session. That ref's `State` (`PlayerState`,
+null until a sample exists) is updated in place. A ref decoded from a DTO resolves to the same
+instance as the roster entry once the session knows that id; an id the session does not know stays
+a standalone reference and never enters the canonical table. The identity and its state are stable
+for the whole session.
 
 ## Lifecycle ownership
 

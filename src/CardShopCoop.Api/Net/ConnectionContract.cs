@@ -133,6 +133,14 @@ namespace CardShopCoop.Net.Connection
             get; set;
         }
 
+        /// <summary>Cached public <see cref="ICoopPeer"/> handle wrapping this connection so
+        /// repeated message dispatches and <see cref="ICoopContext.Peers"/> reads do not allocate
+        /// a fresh wrapper or re-bind identity every time.</summary>
+        internal ICoopPeer CachedHandle
+        {
+            get; set;
+        }
+
         public void Send(INetMessage message)
         {
             var send = SendOverride ?? throw new InvalidOperationException(

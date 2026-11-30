@@ -6,18 +6,20 @@ namespace CardShopCoop.Api
     /// A player in the session, for messages that name someone other than their sender.
     /// <see cref="Name"/>, <see cref="IsHost"/> and <see cref="IsSelf"/> are the public identity
     /// and <see cref="State"/> is that player's live in-game state; the underlying id is internal
-    /// wire identity and must not be used by an integrating mod. The framework reuses one
-    /// instance per player for the whole session, so a roster reference, <c>peer.Player</c> and a
-    /// reference decoded from a DTO are the same object.
+    /// wire identity and must not be used by an integrating mod. For every player known to the
+    /// session, the framework reuses one canonical instance for the whole session, so a roster
+    /// reference, <c>peer.Player</c> and a reference decoded from a DTO are the same object.
+    /// References from a previous session never match players in a later session.
     /// A <see cref="PlayerRef"/> in a DTO is a reference supplied by the sender, not an
     /// authentication token; use <see cref="CoopMessageContext.Peer"/> for the authenticated
     /// sender of an inbound message.
     /// </summary>
     public sealed class PlayerRef : IEquatable<PlayerRef>
     {
-        internal PlayerRef(int id, string name, bool isHost, bool isSelf)
+        internal PlayerRef(int id, int sessionGeneration, string name, bool isHost, bool isSelf)
         {
             Id = id;
+            SessionGeneration = sessionGeneration;
             Name = name;
             IsHost = isHost;
             IsSelf = isSelf;
@@ -26,6 +28,14 @@ namespace CardShopCoop.Api
         /// <summary>Host-canonical wire identity: 0 is the host, 1..N are clients. Internal to
         /// the framework; compare <see cref="PlayerRef"/> objects instead.</summary>
         internal int Id
+        {
+            get;
+        }
+
+        /// <summary>Session generation in which this reference was created, so a reference kept
+        /// past a session end never aliases a different player assigned the same id in a later
+        /// session.</summary>
+        internal int SessionGeneration
         {
             get;
         }
@@ -70,11 +80,12 @@ namespace CardShopCoop.Api
             IsSelf = isSelf;
         }
 
-        public bool Equals(PlayerRef other) => other != null && Id == other.Id;
+        public bool Equals(PlayerRef other)
+            => other != null && Id == other.Id && SessionGeneration == other.SessionGeneration;
 
         public override bool Equals(object obj) => Equals(obj as PlayerRef);
 
-        public override int GetHashCode() => Id;
+        public override int GetHashCode() => unchecked((Id * 397) ^ SessionGeneration);
 
         public static bool operator ==(PlayerRef left, PlayerRef right) => Equals(left, right);
 

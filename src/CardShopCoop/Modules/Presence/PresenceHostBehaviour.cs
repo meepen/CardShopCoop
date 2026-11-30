@@ -35,6 +35,7 @@ namespace CardShopCoop.Modules.Presence
             _service = new PresenceService(RuntimeContext);
             _service.ModelChanged += OnLocalModelChanged;
             _active = this;
+            PresenceApi.NotifyRosterChanged();
         }
 
         private void Update()
@@ -245,6 +246,27 @@ namespace CardShopCoop.Modules.Presence
             return false;
         }
 
+        /// <summary>O(1) roster membership and display-name lookup by host-canonical player id
+        /// without rebuilding or sorting the full roster list.</summary>
+        internal bool TryGetPlayerName(int canonicalId, out string name)
+        {
+            if (canonicalId == 0)
+            {
+                name = PresenceApi.LocalPlayerName;
+                return true;
+            }
+
+            if (_joined.ContainsKey(canonicalId))
+            {
+                var stored = RuntimeContext.PeerName?.Invoke(canonicalId);
+                name = string.IsNullOrEmpty(stored) ? "Player " + canonicalId : stored;
+                return true;
+            }
+
+            name = null;
+            return false;
+        }
+
         /// <summary>The session roster for the window: this host first, then each joined peer in id
         /// order. Ids are the host's canonical player ids (0 is this host).</summary>
         internal IReadOnlyList<PresencePlayer> BuildPlayers()
@@ -287,6 +309,7 @@ namespace CardShopCoop.Modules.Presence
 
             _joined.Clear();
             _models.Clear();
+            PresenceApi.NotifyRosterChanged();
         }
 
         private void OnDestroy() => Shutdown();

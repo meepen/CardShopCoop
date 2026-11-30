@@ -32,8 +32,42 @@ namespace CardShopCoop.Modules.Presence
 
         internal static PresenceClientBehaviour Active => _active;
 
+        private int EffectiveSelfId => _selfId > 0 ? _selfId : CoopCore.LocalConnectionId;
+
         internal bool IsLocalConnection(int connectionId)
-            => _selfId > 0 && connectionId == _selfId;
+        {
+            var selfId = EffectiveSelfId;
+            return selfId > 0 && connectionId == selfId;
+        }
+
+        /// <summary>O(1) roster membership and display-name lookup by host-canonical player id
+        /// without rebuilding or sorting the full roster list.</summary>
+        internal bool TryGetPlayerName(int canonicalId, out string name)
+        {
+            if (canonicalId == 0)
+            {
+                var hostName = PresenceApi.PeerName(1);
+                name = string.IsNullOrEmpty(hostName) ? "Host" : hostName;
+                return true;
+            }
+
+            var selfId = EffectiveSelfId;
+            if (selfId > 0 && canonicalId == selfId)
+            {
+                name = PresenceApi.LocalPlayerName;
+                return true;
+            }
+
+            if (_rosterIds.Contains(canonicalId))
+            {
+                var stored = _rosterNames.TryGetValue(canonicalId, out var value) ? value : null;
+                name = string.IsNullOrEmpty(stored) ? "Player " + canonicalId : stored;
+                return true;
+            }
+
+            name = null;
+            return false;
+        }
 
         /// <summary>The host sends the host's own model as id 0, while a client's roster calls the
         /// host 1. Normalize the model store to roster ids so diagnostics can look a player up by
@@ -61,9 +95,10 @@ namespace CardShopCoop.Modules.Presence
             players.Add(new PresencePlayer(1,
                 string.IsNullOrEmpty(hostName) ? "Host" : hostName, true, false));
 
-            if (_selfId > 0)
+            var selfId = EffectiveSelfId;
+            if (selfId > 0)
             {
-                players.Add(new PresencePlayer(_selfId, PresenceApi.LocalPlayerName, false, true));
+                players.Add(new PresencePlayer(selfId, PresenceApi.LocalPlayerName, false, true));
             }
 
             var ids = new List<int>(_rosterIds);
@@ -89,6 +124,7 @@ namespace CardShopCoop.Modules.Presence
             _service = new PresenceService(RuntimeContext);
             _service.ModelChanged += OnLocalModelChanged;
             _active = this;
+            PresenceApi.NotifyRosterChanged();
         }
 
         private void Update()
@@ -156,7 +192,8 @@ namespace CardShopCoop.Modules.Presence
                 seen.Add(entry.Id);
                 _rosterIds.Add(entry.Id);
                 _rosterNames[entry.Id] = entry.Name;
-                _service.SetName(PresenceApi.CanonicalIdForConnection(entry.Id), entry.Name);
+                _service.SetName(entry.Id, entry.Name);
+                PresenceApi.GetOrCreatePlayerRef(entry.Id, entry.Name);
             }
 
             var stale = new List<int>();
@@ -177,7 +214,13 @@ namespace CardShopCoop.Modules.Presence
             }
 
             var hostName = RuntimeContext.PeerName?.Invoke(1);
-            _service.SetName(0, string.IsNullOrEmpty(hostName) ? "Host" : hostName);
+            var hostDisplayName = string.IsNullOrEmpty(hostName) ? "Host" : hostName;
+            _service.SetName(0, hostDisplayName);
+            PresenceApi.GetOrCreatePlayerRef(0, hostDisplayName);
+            if (_selfId > 0)
+            {
+                PresenceApi.GetOrCreatePlayerRef(_selfId, PresenceApi.LocalPlayerName);
+            }
 
             if (_selfId > 0 && _pendingModelState != null)
             {
@@ -207,7 +250,7 @@ namespace CardShopCoop.Modules.Presence
                 return;
             }
 
-            if (message.Entry == null)
+            if (message.Entry == null || message.Id == EffectiveSelfId)
             {
                 return;
             }
@@ -215,6 +258,7 @@ namespace CardShopCoop.Modules.Presence
             _rosterIds.Add(message.Id);
             _rosterNames[message.Id] = message.Entry.Name;
             _service.SetName(message.Id, message.Entry.Name);
+            PresenceApi.GetOrCreatePlayerRef(message.Id, message.Entry.Name);
             PresenceApi.NotifyRosterChanged();
         }
 

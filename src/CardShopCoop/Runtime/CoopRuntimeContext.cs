@@ -130,32 +130,89 @@ namespace CardShopCoop.Runtime
             }
         }
 
+        private Action _playersChanged;
+        private bool _subscribedToRoster;
+
         /// <summary>Every player in the session, host first, including this player.</summary>
         IReadOnlyList<PlayerRef> ICoopContext.Players
+            => PresenceApi.GetSessionPlayerRefs();
+
+        /// <summary>Raised whenever the session's player roster changes.</summary>
+        event Action ICoopContext.PlayersChanged
         {
-            get
+            add
             {
-                var players = PresenceApi.SessionPlayers;
-                if (players == null || players.Count == 0)
+                if (value == null)
                 {
-                    return Array.Empty<PlayerRef>();
+                    return;
                 }
 
-                var result = new List<PlayerRef>(players.Count);
-                for (var i = 0; i < players.Count; i++)
+                _playersChanged += value;
+                if (!_subscribedToRoster)
                 {
-                    var player = players[i];
-                    var id = player.IsHost ? 0 : player.Id;
-                    result.Add(PresenceApi.GetOrCreatePlayerRef(id, player.Name));
+                    _subscribedToRoster = true;
+                    PresenceApi.RosterChanged += OnRosterChanged;
+                }
+            }
+            remove
+            {
+                if (value == null)
+                {
+                    return;
                 }
 
-                return result;
+                _playersChanged -= value;
+                if (_playersChanged == null && _subscribedToRoster)
+                {
+                    _subscribedToRoster = false;
+                    PresenceApi.RosterChanged -= OnRosterChanged;
+                }
             }
         }
 
-        /// <summary>The stable live state for one session player, or null until available.</summary>
+        internal void ClearEventSubscribers()
+        {
+            _playersChanged = null;
+            if (_subscribedToRoster)
+            {
+                _subscribedToRoster = false;
+                PresenceApi.RosterChanged -= OnRosterChanged;
+            }
+        }
+
+        private void OnRosterChanged()
+        {
+            var handlers = _playersChanged;
+            if (handlers == null)
+            {
+                return;
+            }
+
+            foreach (var handler in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((Action)handler)();
+                }
+                catch (Exception error)
+                {
+                    CoopPlugin.Log?.LogError("[api] ICoopContext.PlayersChanged handler failed: "
+                        + error);
+                }
+            }
+        }
+
+        /// <summary>The stable live state for one session player, or null until available or when
+        /// the reference belongs to an ended session.</summary>
         PlayerState ICoopContext.GetPlayerState(PlayerRef player)
-            => player == null ? null : PresenceApi.GetPlayerState(player.Id);
+        {
+            if (player == null || !CoopCore.IsSessionGeneration(player.SessionGeneration))
+            {
+                return null;
+            }
+
+            return PresenceApi.GetPlayerState(player.Id);
+        }
 
         /// <summary>A client sends to the host. The host fans out with
         /// <see cref="Broadcast"/>.</summary>
